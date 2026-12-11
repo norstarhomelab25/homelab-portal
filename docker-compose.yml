@@ -1,0 +1,40 @@
+# Homelab Portal + Caddy.
+#
+# 1. cp .env.example .env
+# 2. docker compose up -d                       (starts the portal only)
+# 3. docker compose logs portal                 (shows the setup code)
+# 4. Open http://<this machine's LAN IP>:3000 and run the setup wizard.
+# 5. Save the Caddyfile the wizard gives you next to this file, then:
+#    docker compose --profile caddy up -d
+# 6. Once you can sign in through https://your-domain, remove the "ports" lines from the portal.
+
+services:
+  portal:
+    build: .
+    image: homelab-portal:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data                # database + encryption key: back this folder up
+    ports:
+      - "3000:3000"                 # only for the setup wizard on your LAN
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the portal reach Proton Mail Bridge on the host
+
+  caddy:
+    image: caddy:2
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on: [portal]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

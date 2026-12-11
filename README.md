@@ -1,0 +1,119 @@
+# Homelab Portal
+
+A private, invite-only front door for a home server. People sign in once, with a password, an authenticator code and (on new devices) a text code, and every app they're allowed to use is one click away. Apps sit behind the portal, so a stranger who finds `cloud.your-domain.com` sees a "you need to sign in" page instead of a login form to attack.
+
+> **Status: early (0.1).** Everything below works end to end and has automated tests, but it hasn't had an outside security review yet. Read [SECURITY.md](SECURITY.md) before you put it in front of anything important.
+
+## What it does
+
+- **One careful sign-in.** Password, then a 6-digit text code the first time someone uses a device, then a TOTP code from any authenticator app. Devices can be remembered so the text step is skipped next time.
+- **A launcher.** A home screen of app tiles with a news feed, the person's quotas and AI credits, and their preferences.
+- **A gateway for your apps.** Caddy asks the portal "is this person signed in?" before passing a request to Nextcloud, Immich, Jellyfin or anything else. Paths that phone and desktop apps need can be let through.
+- **Single sign-on.** A built-in OpenID Connect provider (using the certified [oidc-provider](https://github.com/panva/node-oidc-provider) library) signs people into Nextcloud, Immich, Jellyfin and others with their portal account, and passes storage quotas along.
+- **Invite-only accounts.** An admin makes a short-lived sign-up code. The new person fills in their details while an admin approves them, then sets up their authenticator and confirms their email.
+- **An admin console.** Users, approvals, sign-up codes, apps, sessions, an audit log with CSV export, and settings. Admin pages ask for a fresh authenticator code every 15 minutes.
+- **News.** A News Sender for emailing the newsletter, which also posts to the bell on everyone's launcher.
+- **Local AI chat** through Ollama, with monthly credits per person.
+- **A setup wizard** that walks through your domain, apps, owner account, text messages and email, then hands you a ready-made Caddyfile.
+
+## What you need
+
+- A domain name you control, and a machine at home running Docker.
+- Ports 80 and 443 forwarded to that machine (for HTTPS through Caddy).
+- An authenticator app on your phone (Nextcloud Authenticator, iCloud Passwords, Aegis, Google Authenticator…).
+- Optional: a [VoIP.ms](https://voip.ms) number for text codes, and an SMTP mail account (Proton Mail works) for email.
+
+## Quick start
+
+```bash
+git clone <this repository> homelab-portal
+cd homelab-portal
+cp .env.example .env
+docker compose up -d
+docker compose logs portal        # the setup code is printed here
+```
+
+Open `http://<the machine's LAN IP>:3000` in a browser. The setup wizard asks for the setup code, then:
+
+1. **Your portal.** A name, your domain, and where the portal lives (e.g. `example.com` or `portal.example.com`).
+2. **Apps.** Tick the ones you run and give their LAN addresses. Each gets a subdomain.
+3. **Your account.** You become the owner. Scan the QR code with your authenticator app.
+4. **Text messages.** VoIP.ms, a webhook, or off. There's a "send a test text" button.
+5. **Email.** SMTP with presets for Proton Mail. There's a "send a test email" button.
+6. **Security.** Lockout rules and the idle timeout, with sensible defaults.
+
+When it's done, the wizard shows your Caddyfile and the DNS records to add. Save the Caddyfile next to `docker-compose.yml`, then:
+
+```bash
+docker compose --profile caddy up -d
+```
+
+Sign in at `https://your-domain`. Once that works, remove the `ports:` lines from the `portal` service in `docker-compose.yml` so the portal is only reachable through Caddy.
+
+## How it fits together
+
+```
+                          ┌──────────────────────────────┐
+  browser ── HTTPS ──►  Caddy  ── portal.example.com ──►  portal   (sign-in, launcher, admin, SSO)
+                          │                                  ▲
+                          │  cloud.example.com               │ forward_auth: "signed in?"
+                          └── asks the portal first ─────────┘
+                              then ──► Nextcloud / Immich / Jellyfin / …
+```
+
+The portal never sits in the data path for your apps. Caddy proxies app traffic directly; it only asks the portal whether each request may go through. More in [docs/architecture.md](docs/architecture.md).
+
+## Connecting your apps
+
+- [docs/sso.md](docs/sso.md): signing in to Nextcloud, Immich, Jellyfin and Guacamole with portal accounts.
+- [docs/reverse-proxy.md](docs/reverse-proxy.md): the generated Caddyfile, the three protection levels, and Traefik and nginx examples.
+- [docs/sms-and-email.md](docs/sms-and-email.md): VoIP.ms, webhooks, Proton Mail and deliverability.
+
+## Locked out?
+
+Maintenance commands work from the server even when nobody can sign in:
+
+```bash
+docker compose exec portal homelab-portal unlock <username>
+docker compose exec portal homelab-portal reset-totp <username>
+docker compose exec portal homelab-portal set-password <username>
+docker compose exec portal homelab-portal end-sessions <username>
+docker compose exec portal homelab-portal list-users
+docker compose exec portal homelab-portal caddyfile
+docker compose exec portal homelab-portal setup-code     # before setup is finished
+```
+
+## Backups and updates
+
+Everything lives in `./data`: the SQLite database (`portal.db`) and the encryption key (`secret.key`, unless you set `SECRET_KEY` in `.env`). Back up both together; the database's secrets can't be read without the key.
+
+To update:
+
+```bash
+git pull
+docker compose build portal
+docker compose up -d
+```
+
+The database upgrades itself on start.
+
+## More
+
+- [docs/configuration.md](docs/configuration.md): environment variables and every setting.
+- [docs/development.md](docs/development.md): running it locally, tests, and how the code is organised.
+- [SECURITY.md](SECURITY.md): the security model, and how to report a problem.
+- [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## Built with AI
+
+Much of this project, including the code and these docs, was written with Claude, an AI model made by Anthropic, from a written spec and with human review. Treat it like any young security-sensitive project: read it, test it, and keep it updated.
+
+## Credits
+
+- [oidc-provider](https://github.com/panva/node-oidc-provider), [Express](https://expressjs.com), [Nodemailer](https://nodemailer.com) and [node-qrcode](https://github.com/soldair/node-qrcode).
+- The interface font is [M PLUS Rounded 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c), © The Rounded M+ Project Authors, under the SIL Open Font License (see `public/assets/fonts/OFL.txt`).
+- Nextcloud, Immich, Jellyfin, Ollama, Guacamole, Caddy, VoIP.ms and Proton are trademarks of their owners. This project isn't affiliated with any of them.
+
+## License
+
+Not chosen yet. Until a license is added, nobody else may legally reuse this code.
