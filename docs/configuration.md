@@ -10,6 +10,7 @@
 | `SECRET_KEY` | *(generated)* | 32 random bytes, base64. Encrypts secrets in the database. If empty, `data/secret.key` is created on first start. |
 | `PORTAL_UPSTREAM` | `portal:3000` | How Caddy reaches the portal; written into the generated Caddyfile. |
 | `TRUST_PROXY` | `loopback, linklocal, uniquelocal` | Which proxies may set `X-Forwarded-*` headers (Express `trust proxy` syntax). |
+| `DEMO_HOST` | *(empty)* | Host name that shows the public demo instead of the portal, e.g. `demo.example.com`. See "Public demo" in the README. |
 | `COOKIE_INSECURE` | `false` | Lets cookies work over plain http. Only for trying things on a LAN. |
 | `NODE_ENV` | `production` | `development` allows `localhost` portal addresses in the wizard. `test` is for the test suite. |
 

@@ -1,0 +1,49 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Optional, when building your own copy:
+//   ./gradlew assembleRelease -PappName="My Portal" -PportalUrl=example.com
+// appName is the name under the icon. portalUrl skips the "enter your address" screen.
+def appName = project.findProperty('appName') ?: 'Homelab Portal'
+def portalUrl = project.findProperty('portalUrl') ?: ''
+// To sign with your own key (so updates install over each other), set these four environment variables.
+def keystore = System.getenv('ANDROID_KEYSTORE_FILE')
+
+android {
+    namespace = 'org.homelabportal.app'
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = 'org.homelabportal.app'
+        minSdk = 29
+        targetSdk = 35
+        versionCode = 1
+        versionName = '1.0'
+        resValue 'string', 'app_name', appName
+        resValue 'string', 'default_portal_url', portalUrl
+    }
+
+    signingConfigs {
+        release {
+            if (keystore) {
+                storeFile = file(keystore)
+                storePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword = System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            signingConfig = keystore ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}

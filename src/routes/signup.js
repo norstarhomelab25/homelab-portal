@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { COOKIES, cookieOptions } from '../cookies.js';
-import { fail, clientIp, userAgent, str } from '../http.js';
+import { fail, clientIp, userAgent, str, requireHttps } from '../http.js';
 import { randomToken, sha256, shortId } from '../security/crypto.js';
 import { hashPassword, passwordProblem } from '../security/passwords.js';
 import { newTotpSecret, verifyTotp, otpauthUri, currentStep } from '../security/totp.js';
@@ -25,6 +25,7 @@ export function signupRoutes(ctx) {
   }
 
   r.post('/start', limit('signup', 10, 60e3), (req, res) => {
+    requireHttps(req, config, settings.site().portalUrl);
     const code = str(req.body.code, 19).toUpperCase();
     if (!/^[A-Z]{4}(-[A-Z]{4}){3}$/.test(code)) fail(400, 'format', 'Codes look like ABCD-EFGH-IJKL-MNOP.');
     const inv = db.get('SELECT * FROM invites WHERE code = ?', code);

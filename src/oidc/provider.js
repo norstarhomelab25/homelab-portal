@@ -82,7 +82,9 @@ export function createOidc(ctx) {
     scopes: SCOPES,
     conformIdTokenClaims: false,           // put claims in the ID token too; some apps never call userinfo
     pkce: { required: () => false },       // allowed but not forced: not every homelab app sends PKCE
-    features: { devInteractions: { enabled: false }, revocation: { enabled: true }, rpInitiatedLogout: { enabled: true } },
+    // Pushed authorization requests off: some app plugins (e.g. Jellyfin's) use them automatically when
+    // advertised and then fail; every homelab app supports the normal redirect flow.
+    features: { devInteractions: { enabled: false }, revocation: { enabled: true }, rpInitiatedLogout: { enabled: true }, pushedAuthorizationRequests: { enabled: false } },
     interactions: { policy, url: (_c, interaction) => `/oidc-interaction/${interaction.uid}` },
     ttl: { AccessToken: 3600, AuthorizationCode: 60, IdToken: 3600, Interaction: 600, Grant: 14 * 86400, Session: 14 * 86400, RefreshToken: 14 * 86400 },
     async findAccount(_c, sub) {

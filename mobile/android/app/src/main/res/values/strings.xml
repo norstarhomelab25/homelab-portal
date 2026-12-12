@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- app_name and default_portal_url come from app/build.gradle. -->
+<resources>
+    <string name="launcher">Launcher</string>
+    <string name="reload">Reload this page</string>
+    <string name="change_address">Change portal address</string>
+    <string name="address_title">Your portal’s address</string>
+    <string name="address_message">The address you sign in at, like example.com.</string>
+    <string name="address_invalid">That doesn’t look like an address.</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="no_app">No app on this phone can open that link.</string>
+    <string name="cant_download">This file can’t be downloaded in the app.</string>
+    <string name="downloading">Downloading %1$s</string>
+    <string name="offline_title">Can’t reach the portal</string>
+    <string name="offline_text">Check your connection, then tap Launcher to try again.</string>
+</resources>

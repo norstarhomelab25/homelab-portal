@@ -23,6 +23,7 @@ registerRoutes({
 let state = { needed: false };
 try { state = await api('GET', '/api/setup/state'); } catch { /* server unreachable: show sign-in, which explains */ }
 site.name = state.siteName || site.name;
+site.demoUrl = state.demoUrl || null;
 document.title = site.name;
 if (state.needed && location.pathname !== '/setup') history.replaceState(null, '', '/setup');
 render();

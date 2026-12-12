@@ -1,6 +1,9 @@
 import { $, $$, esc, api, ApiError, go, on, every, later, sleep, svg, EMBLEM, busy, overlay, scrollHint, initials, firstName, ROLE, setMotionPref, app, bindSubmit } from '../core.js';
 import { site } from '../site.js';
 
+// Inside the phone app there are no tabs: apps open in the same view and its bar brings you back.
+const IN_APP = /HomelabPortalApp\//.test(navigator.userAgent);
+
 export function endedSession(err) {
   const reason = err?.body?.reason;
   go(reason === 'revoked' ? '/blocked?reason=revoked' : reason === 'expired' ? '/blocked?reason=expired' : '/', { replace: true });
@@ -68,8 +71,12 @@ export async function viewLaunch() {
       t.onclick = async () => {
         if (t.classList.contains('pressed') || $('.overlay')) return;
         const a = me.apps.find((x) => x.id === t.dataset.app); if (!a) return;
+        // Apps open in a new tab so the launcher stays put. Opened straight from the click so pop-up
+        // blockers allow it; noopener means the app's tab can't reach back into this one.
+        const newTab = a.kind !== 'builtin' && !IN_APP && me.user.prefs.newTab !== false;
+        if (newTab) window.open(a.url, '_blank', 'noopener');
         t.classList.add('pressed'); await sleep(200); t.classList.remove('pressed');
-        launch(a, t);
+        if (!newTab) launch(a, t);
       };
     });
   }
@@ -172,6 +179,7 @@ export async function viewLaunch() {
         <div class="menu-sec"><h4>Preferences</h4>
           <label class="switch">24-hour clock<input type="checkbox" data-pref="h24" ${p.h24 ? 'checked' : ''}></label>
           <label class="switch">Reduce motion<input type="checkbox" data-pref="motion" ${p.motion ? 'checked' : ''}></label>
+          ${IN_APP ? '' : `<label class="switch">Open apps in a new tab<input type="checkbox" data-pref="newTab" ${p.newTab !== false ? 'checked' : ''}></label>`}
           <label class="switch">News emails<input type="checkbox" id="newsletter" ${u.newsletter ? 'checked' : ''}></label>
         </div>
         <div class="menu-sec"><h4>Security</h4>

@@ -42,7 +42,7 @@ export function setupRoutes(ctx) {
   }];
 
   r.get('/state', (req, res) => {
-    res.json({ needed: needed(), siteName: settings.site().name, defaults: { serverIp: lanAddress(), presets: Object.fromEntries(Object.entries(PRESETS).filter(([k]) => k !== 'custom').map(([k, p]) => [k, { name: p.name, subdomain: p.subdomain, port: p.port, path: p.path || '' }])) } });
+    res.json({ needed: needed(), siteName: settings.site().name, demoUrl: config.demoHost ? `https://${config.demoHost}/` : null, defaults: { serverIp: lanAddress(), presets: Object.fromEntries(Object.entries(PRESETS).filter(([k]) => k !== 'custom').map(([k, p]) => [k, { name: p.name, subdomain: p.subdomain, port: p.port, path: p.path || '' }])) } });
   });
   r.post('/check', requireCode, (req, res) => res.json({ ok: true }));
 
@@ -140,7 +140,7 @@ export function setupRoutes(ctx) {
     ctx.news.post({ sender: `news@${domain}`, subject: `Welcome to ${name}`, body: `This is where news from ${name} shows up. Anything sent in the newsletter is posted here too, so you won’t miss it even if you don’t get the emails.` });
     audit.log('setup.completed', { apps: chosen.map((c) => c.key), sms: sms.provider, mail: mail.provider }, { actor: owner.username, ip: clientIp(req) });
     await ctx.onSetupComplete?.();
-    res.json({ ok: true, portalUrl, caddyfile: caddyfile({ portalUrl, portalUpstream: config.portalUpstream, email: acmeEmail, apps: apps.all() }) });
+    res.json({ ok: true, portalUrl, caddyfile: caddyfile({ portalUrl, portalUpstream: config.portalUpstream, email: acmeEmail, apps: apps.all(), demoHost: config.demoHost }) });
   });
 
   return r;

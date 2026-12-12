@@ -70,6 +70,10 @@ test('sign in: password, text code, TOTP; trusted device skips the text next tim
   const me = await c.get('/api/me');
   assert.equal(me.status, 200);
   assert.equal(me.json.user.role, 'owner');
+  // apps open in a new tab unless the person turns it off
+  assert.deepEqual((await c.put('/api/me/prefs', { h24: true })).json.prefs, { h24: true, motion: false, newTab: true });
+  assert.deepEqual((await c.put('/api/me/prefs', { h24: true, newTab: false })).json.prefs, { h24: true, motion: false, newTab: false });
+  assert.equal((await c.get('/api/me')).json.user.prefs.newTab, false);
   assert.deepEqual(me.json.apps.map((a) => a.id).sort(), ['admin', 'immich', 'jellyfin', 'news', 'nextcloud', 'nextcloud-calendar', 'nextcloud-contacts', 'nextcloud-passwords', 'nextcloud-tasks'].sort());
   // second sign-in on the same device: no text code
   await c.post('/api/auth/logout', {});
@@ -187,6 +191,7 @@ test('single sign-on: an app gets an ID token for the signed-in user', async () 
   const disc = await client(P.base).get('/oidc/.well-known/openid-configuration');
   assert.equal(disc.status, 200, disc.text);
   assert.equal(disc.json.issuer, `${PUBLIC}/oidc`);
+  assert.equal(disc.json.pushed_authorization_request_endpoint, undefined, 'PAR stays off');
   const apps = (await admin.get('/api/admin/apps')).json.apps;
   // every preset's client registration is valid (e.g. no non-web redirect addresses)
   for (const a of apps.filter((x) => x.sso)) {

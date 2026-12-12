@@ -1,6 +1,6 @@
 {
   "name": "homelab-portal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A private, invite-only front door for a home server: one sign-in, then every app.",
   "type": "module",
   "main": "src/server.js",
@@ -16,7 +16,7 @@
   "engines": {
     "node": ">=22.13"
   },
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "dependencies": {
     "express": "^5.3.0",

@@ -9,7 +9,7 @@ export async function viewSignin(q) {
   try { if ((await api('GET', '/api/auth/session')).user) return next ? location.assign(next) : go('/launch', { replace: true }); } catch { /* server unreachable: show the form */ }
 
   app().innerHTML = authShell('<div class="card frame" id="card"></div>',
-    `<p>Have a sign-up code? <a class="lnk" href="/signup">Create an account</a></p><p><a class="lnk" href="/about">About ${esc(site.name)}</a></p>`, site.name);
+    `<p>Have a sign-up code? <a class="lnk" href="/signup">Create an account</a></p><p><a class="lnk" href="/about">About ${esc(site.name)}</a>${site.demoUrl ? ` <span aria-hidden="true">·</span> <a class="lnk" href="${esc(site.demoUrl)}" rel="noopener">Try the demo</a>` : ''}</p>`, site.name);
   const card = $('#card');
   let ctx = { lastU: '' };
   const notice = q.get('bye') ? 'You’ve been signed out.' : next ? 'Sign in to continue to the app you opened.' : '';

@@ -78,3 +78,24 @@ The Guacamole preset uses "full" gateway protection and is admin-only. Guacamole
 ## Other apps
 
 Add the app in the admin console, then register it as an OIDC client. For now, SSO clients are created by presets; a form for custom OIDC clients is on the roadmap. Until then, apps that read a trusted header (like Guacamole above) can use the `Remote-User` / `Remote-Email` / `Remote-Groups` headers from the gateway.
+
+## Getting back to the launcher
+
+Apps open in a new tab by default, so the launcher stays open in the tab you started from. Each person can turn that off under Preferences in their account menu, and apps then open in the same tab.
+
+The portal can't put a button inside other apps' pages, but two of them can show a link of their own:
+
+- **Nextcloud:** install the **External sites** app, then in Administration settings → External sites add a site named "Launcher" with the URL `https://example.com/launch`. Open its options (the three dots) and tick **Redirect**. The portal doesn't allow itself to be embedded in a frame, so without Redirect you'd get a blank page. The link then appears in Nextcloud's top bar.
+- **Jellyfin:** add a `menuLinks` entry to the web client's `config.json`. It shows up in the side menu of Jellyfin's web page (not in the phone apps):
+
+  ```json
+  "menuLinks": [
+    { "name": "Launcher", "icon": "home", "url": "https://example.com/launch" }
+  ]
+  ```
+
+  Where the file lives depends on the install: `C:\Program Files\Jellyfin\Server\jellyfin-web\config.json` on Windows, `/usr/share/jellyfin/web/config.json` for Linux packages. In Docker, copy the file out of the container first and mount your copy over it. If the file doesn't exist when the container starts, Docker makes a folder in its place. Jellyfin's web page is cached hard, so reload with the cache cleared to see the link. Jellyfin updates can replace the file, so keep a copy.
+
+Immich has no setting for custom links, so it relies on the new-tab behaviour.
+
+The [phone apps](../mobile/README.md) have a Launcher button of their own at the bottom of the screen, in every app.

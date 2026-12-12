@@ -47,7 +47,7 @@ const commands = {
   caddyfile() {
     const site = settings.site();
     if (!site.setupComplete) return console.error('Finish setup first.');
-    process.stdout.write(caddyfile({ portalUrl: site.portalUrl, portalUpstream: config.portalUpstream, email: site.acmeEmail, apps: apps.all() }));
+    process.stdout.write(caddyfile({ portalUrl: site.portalUrl, portalUpstream: config.portalUpstream, email: site.acmeEmail, apps: apps.all(), demoHost: config.demoHost }));
   },
 };
 

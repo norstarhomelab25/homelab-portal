@@ -1,7 +1,7 @@
 // Sign-in: password, then a text code on devices we haven't seen, then TOTP.
 import { Router } from 'express';
 import { COOKIES, cookieOptions } from '../cookies.js';
-import { fail, clientIp, userAgent, str, deviceLabel } from '../http.js';
+import { fail, clientIp, userAgent, str, deviceLabel, requireHttps } from '../http.js';
 import { randomToken, sha256, sixDigitCode, safeEqual } from '../security/crypto.js';
 import { verifyPassword, burnTime } from '../security/passwords.js';
 import { verifyTotp } from '../security/totp.js';
@@ -54,6 +54,7 @@ export function authRoutes(ctx) {
   }
 
   r.post('/login', limit('login', 10, 60e3), async (req, res) => {
+    requireHttps(req, config, settings.site().portalUrl);
     const username = str(req.body.username, 64).toLowerCase();
     const password = typeof req.body.password === 'string' ? req.body.password.slice(0, 256) : '';
     if (!username || !password) fail(400, 'missing', 'Enter your username and password.');

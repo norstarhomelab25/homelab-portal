@@ -10,8 +10,8 @@ if (!display || !slug || !/^[a-z0-9-]+$/.test(slug)) {
   process.exit(1);
 }
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const skip = new Set(['node_modules', 'data', '.git']);
-const exts = new Set(['.js', '.json', '.md', '.html', '.css', '.yml', '.example', '']);
+const skip = new Set(['node_modules', 'data', '.git', 'build', '.gradle']);
+const exts = new Set(['.js', '.json', '.md', '.html', '.css', '.yml', '.example', '.xml', '.java', '.gradle', '.swift', '.xcconfig', '.plist', '.pbxproj', '']);
 let changed = 0;
 (function walk(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

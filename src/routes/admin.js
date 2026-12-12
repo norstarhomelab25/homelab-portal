@@ -253,7 +253,7 @@ export function adminRoutes(ctx) {
   });
   r.get('/caddyfile', guards.requireOwner, (req, res) => {
     const site = settings.site();
-    res.type('text/plain').send(caddyfile({ portalUrl: site.portalUrl, portalUpstream: config.portalUpstream, email: site.acmeEmail || users.byId(req.user.id).email, apps: apps.all() }));
+    res.type('text/plain').send(caddyfile({ portalUrl: site.portalUrl, portalUpstream: config.portalUpstream, email: site.acmeEmail || users.byId(req.user.id).email, apps: apps.all(), demoHost: config.demoHost }));
   });
   r.get('/presets', (req, res) => res.json({ presets: Object.fromEntries(Object.entries(PRESETS).map(([k, p]) => [k, { name: p.name, subdomain: p.subdomain, port: p.port, protect: p.protect }])) }));
 

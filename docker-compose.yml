@@ -10,8 +10,8 @@
 
 services:
   portal:
-    build: .
-    image: homelab-portal:latest
+    build: .                        # or skip building and use the published image:
+    image: homelab-portal:latest    #   image: ghcr.io/<owner>/<repo>:latest
     restart: unless-stopped
     env_file: .env
     volumes:

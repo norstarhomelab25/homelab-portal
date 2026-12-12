@@ -1,0 +1,11 @@
+// Settings for your copy of the app. Change them here, then build in Xcode.
+
+// The name under the icon on the home screen.
+APP_NAME = Homelab Portal
+
+// Your portal's address WITHOUT https:// (xcconfig files treat // as a comment), e.g. example.com.
+// Leave it empty and the app asks for the address the first time it opens.
+PORTAL_URL =
+
+// Must be unique to you, e.g. com.yourname.portal. Apple refuses IDs someone else already used.
+BUNDLE_ID = org.homelabportal.app

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The portal's own colors, so the bar matches the pages above it. -->
+<resources>
+    <color name="bg">#0D1216</color>
+    <color name="bar">#11171C</color>
+    <color name="line">#2C3943</color>
+    <color name="text">#E4ECF0</color>
+    <color name="text_2">#A3B3BC</color>
+    <color name="teal">#4CC9F0</color>
+    <color name="orange">#FF9D42</color>
+</resources>

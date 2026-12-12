@@ -15,11 +15,12 @@ export const PRESETS = {
     name: 'Nextcloud', description: 'Files & sharing', icon: 'cloud', subdomain: 'cloud', port: 8080, protect: 'web',
     nativePaths: ['/remote.php/*', '/ocs/*', '/status.php', '/index.php/login/v2*', '/login/v2*', '/.well-known/*'],
     redirectUris: (u) => [`${u}/apps/user_oidc/code`, `${u}/index.php/apps/user_oidc/code`],
+    // Tiles for Nextcloud's own apps. /index.php/ works whether or not Nextcloud has "pretty URLs" turned on.
     extras: [
-      { key: 'calendar', name: 'Calendar', description: 'Nextcloud Calendar', icon: 'cal', path: '/apps/calendar/' },
-      { key: 'contacts', name: 'Contacts', description: 'Nextcloud Contacts', icon: 'contact', path: '/apps/contacts/' },
-      { key: 'tasks', name: 'My Tasks', description: 'Nextcloud Tasks', icon: 'tasks', path: '/apps/tasks/' },
-      { key: 'passwords', name: 'Passwords', description: 'Nextcloud Passwords', icon: 'key', path: '/apps/passwords/' },
+      { key: 'calendar', name: 'Calendar', description: 'Nextcloud Calendar', icon: 'cal', path: '/index.php/apps/calendar/' },
+      { key: 'contacts', name: 'Contacts', description: 'Nextcloud Contacts', icon: 'contact', path: '/index.php/apps/contacts/' },
+      { key: 'tasks', name: 'My Tasks', description: 'Nextcloud Tasks', icon: 'tasks', path: '/index.php/apps/tasks/' },
+      { key: 'passwords', name: 'Passwords', description: 'Nextcloud Passwords', icon: 'key', path: '/index.php/apps/passwords/' },
     ],
   },
   immich: {
@@ -84,6 +85,17 @@ export function createApps(db, sealer) {
       (p.extras || []).forEach((x, i) => svc.add({ id: `${key}-${x.key}`, name: x.name, description: x.description, kind: 'link', url: base + x.path, icon: x.icon, roles: roles || ALL, sort: main.sort + i + 1 }));
       return main;
     },
+    /** Points each preset's extra tiles (Calendar, Contacts…) at the main app's current address. Runs on start,
+     *  which also moves older installs onto the /index.php/ addresses. */
+    repairExtras() {
+      for (const [key, p] of Object.entries(PRESETS)) {
+        const main = p.extras && svc.byId(key);
+        if (!main?.url) continue;
+        let base;
+        try { const u = new URL(main.url); base = (u.origin + u.pathname).replace(/\/+$/, ''); } catch { continue; }
+        for (const x of p.extras) db.run('UPDATE apps SET url = ? WHERE id = ? AND url IS NOT ?', base + x.path, `${key}-${x.key}`, base + x.path);
+      }
+    },
     addBuiltin(key) {
       const b = BUILTINS[key];
       if (svc.byId(key)) return svc.byId(key);
@@ -94,7 +106,7 @@ export function createApps(db, sealer) {
 }
 
 /** Caddyfile for the portal and every app with an upstream. Caddy fetches HTTPS certificates itself. */
-export function caddyfile({ portalUrl, portalUpstream, email, apps }) {
+export function caddyfile({ portalUrl, portalUpstream, email, apps, demoHost = null }) {
   const portalHost = new URL(portalUrl).host;
   const gate = (indent) => [
     `${indent}forward_auth ${portalUpstream} {`,
@@ -113,7 +125,8 @@ export function caddyfile({ portalUrl, portalUpstream, email, apps }) {
     `\treverse_proxy ${portalUpstream}`,
     '}',
   ];
-  const seen = new Set([portalHost]);
+  if (demoHost) out.push('', '# Public demo (runs in the visitor’s browser, no accounts or apps behind it)', `${demoHost} {`, `\treverse_proxy ${portalUpstream}`, '}');
+  const seen = new Set([portalHost, demoHost]);
   for (const a of apps) {
     if (a.kind !== 'link' || !a.upstream || !a.url) continue;
     const host = new URL(a.url).host;

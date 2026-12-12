@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword, passwordProblem } from '../src/security/p
 import { createSealer, inviteCode, setupCode } from '../src/security/crypto.js';
 import { caddyfile, PRESETS } from '../src/services/apps.js';
 import { normalizePhone } from '../src/services/messaging.js';
+import { deviceLabel } from '../src/http.js';
 
 test('TOTP matches the RFC 6238 SHA-1 test vectors', () => {
   const secret = base32Encode(Buffer.from('12345678901234567890'));
@@ -73,4 +74,10 @@ test('Caddyfile protects apps and lets native-app paths through', () => {
   assert.match(out, /@web path \/ \/web \/web\/\*/);
   assert.match(out, /wiki\.example\.com \{\n\tforward_auth portal:3000 \{\n\t\turi \/api\/gateway\/verify/);
   assert.equal(out.match(/cloud\.example\.com \{/g).length, 1);
+});
+
+test('sessions from the phone apps are labelled as the app', () => {
+  assert.equal(deviceLabel('Mozilla/5.0 (Linux; Android 15; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 HomelabPortalApp/1.0'), 'App on Android');
+  assert.equal(deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Safari/604.1 HomelabPortalApp/1.0'), 'App on iOS');
+  assert.equal(deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'), 'Safari on iOS');
 });

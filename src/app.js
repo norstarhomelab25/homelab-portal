@@ -22,6 +22,7 @@ import { adminRoutes } from './routes/admin.js';
 import { setupRoutes } from './routes/setup.js';
 import { gatewayRoutes } from './routes/gateway.js';
 import { createOidc } from './oidc/provider.js';
+import { demoHandler } from './demo.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -41,6 +42,7 @@ export function createContext(config, { log = console } = {}) {
   ctx.sessions = createSessions(db, settings);
   ctx.messaging = createMessaging(settings, { log, memory });
   ctx.apps = createApps(db, sealer);
+  ctx.apps.repairExtras();
   ctx.news = createNews(db);
   ctx.guards = createGuards(ctx);
   ctx.limit = createLimiter({ factor: config.env === 'test' && !config.strictLimits ? 100 : 1 });
@@ -63,6 +65,12 @@ export function createApp(ctx) {
     if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
+
+  // The demo host gets the static demo page and nothing else: no API, no sign-in, no single sign-on.
+  if (config.demoHost) {
+    const demo = demoHandler(ctx, PUBLIC);
+    app.use((req, res, next) => (req.hostname?.toLowerCase() === config.demoHost ? demo(req, res) : next()));
+  }
 
   // Single sign-on. Mounted once setup has given the portal its address.
   app.use('/oidc', (req, res, next) => (ctx.oidc ? ctx.oidc.callback(req, res) : next(new HttpError(404, 'not_found', 'Single sign-on isn’t ready until setup is finished.'))));

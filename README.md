@@ -69,6 +69,26 @@ The portal never sits in the data path for your apps. Caddy proxies app traffic 
 - [docs/reverse-proxy.md](docs/reverse-proxy.md): the generated Caddyfile, the three protection levels, and Traefik and nginx examples.
 - [docs/sms-and-email.md](docs/sms-and-email.md): VoIP.ms, webhooks, Proton Mail and deliverability.
 
+## Phone apps
+
+[mobile/](mobile/README.md) has small Android and iOS apps that show the portal full-screen, with a bar at the bottom whose Launcher button brings you back from any app. Both build on GitHub with one click. Android installs the file directly; iPhones install it with Sideloadly or Xcode and your Apple ID.
+
+## Public demo
+
+The portal can also show a demo: the same sign-in pages, launcher and admin console, running entirely in the visitor's browser with made-up accounts and simulated text codes. It never touches your real accounts or apps, and it can't send anything to the server.
+
+1. Pick a host name, like `demo.example.com`, and point it at your server like your other subdomains.
+2. Set `DEMO_HOST=demo.example.com` in `.env` (or in your Portainer stack's environment variables) and restart the portal.
+3. Add the host to your Caddyfile. It goes to the portal like the main site, with no gateway check:
+
+   ```
+   demo.example.com {
+   	reverse_proxy portal:3000
+   }
+   ```
+
+The sign-in page and About page then show a "Try the demo" link. The demo uses your portal's name and domain. Its source is [demo/index.html](demo/index.html), a single file you can also open straight from disk.
+
 ## Locked out?
 
 Maintenance commands work from the server even when nobody can sign in:
@@ -87,15 +107,23 @@ docker compose exec portal homelab-portal setup-code     # before setup is finis
 
 Everything lives in `./data`: the SQLite database (`portal.db`) and the encryption key (`secret.key`, unless you set `SECRET_KEY` in `.env`). Back up both together; the database's secrets can't be read without the key.
 
-To update:
+To update, use the ready-made image. Every push to `main` is tested and published to GitHub's container registry by `.github/workflows/docker.yml`. Use it instead of building:
+
+```yaml
+  portal:
+    image: ghcr.io/<owner>/<repo>:latest
+```
+
+Then update with:
 
 ```bash
-git pull
-docker compose build portal
+docker compose pull portal
 docker compose up -d
 ```
 
-The database upgrades itself on start.
+In Portainer: open the stack, click **Update the stack**, turn on **Re-pull image**, and click **Update**. To build it yourself instead, run `git pull`, `docker compose build portal` and `docker compose up -d`.
+
+The database upgrades itself on start, and your data in `./data` (or the volume) is kept.
 
 ## More
 
@@ -116,4 +144,4 @@ Much of this project, including the code and these docs, was written with Claude
 
 ## License
 
-Not chosen yet. Until a license is added, nobody else may legally reuse this code.
+[MIT](LICENSE). Use it, change it, share it. The bundled font has its own license (SIL Open Font License, in `public/assets/fonts/OFL.txt`).

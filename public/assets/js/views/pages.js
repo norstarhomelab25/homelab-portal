@@ -27,6 +27,7 @@ export async function viewAbout() {
           <p class="fine">Like any software that guards your files, it should be kept up to date and reviewed.</p>
         </div>
       </section>
+      ${site.demoUrl ? `<p class="about-demo">Want to look around without an account? <a class="lnk" href="${esc(site.demoUrl)}" rel="noopener">Try the demo</a>. It runs in your browser with made-up accounts.</p>` : ''}
       <p class="fineprint">Powered by Homelab Portal. Set in M PLUS Rounded 1c (SIL Open Font License). Nextcloud, Immich, Jellyfin, Ollama and other apps belong to their respective owners.</p>
     </div>`;
 }

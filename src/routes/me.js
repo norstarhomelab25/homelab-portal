@@ -24,7 +24,7 @@ export function meRoutes(ctx) {
   r.post('/session/ping', (req, res) => res.json({ ok: true }));   // presence heartbeat from open portal pages
 
   r.put('/me/prefs', (req, res) => {
-    const prefs = { h24: !!req.body.h24, motion: !!req.body.motion };
+    const prefs = { h24: !!req.body.h24, motion: !!req.body.motion, newTab: req.body.newTab !== false };   // new tab is on unless turned off
     users.update(req.user.id, { prefs: JSON.stringify(prefs) });
     res.json({ prefs });
   });

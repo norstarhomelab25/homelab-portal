@@ -11,6 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 COPY public ./public
+COPY demo ./demo
 
 RUN addgroup -S portal && adduser -S -G portal portal \
  && mkdir -p /data && chown portal:portal /data \

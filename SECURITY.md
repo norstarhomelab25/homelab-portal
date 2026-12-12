@@ -109,6 +109,10 @@ An app can only reuse a single sign-on session while the portal session behind i
 - **Headers:** a strict Content-Security-Policy (`script-src 'self'`, no inline scripts, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, a restrictive `Permissions-Policy`, and HSTS over HTTPS.
 - **Output:** everything shown in the browser is HTML-escaped. The only HTML inserted as-is is the QR code SVG the server generates.
 
+### The public demo
+
+If `DEMO_HOST` is set, requests for that host name get one static page and nothing else: no API, no sign-in, no single sign-on. Its demo accounts, codes and admin actions live in the visitor's own browser storage. The page has its own Content-Security-Policy with `connect-src 'none'` and `form-action 'none'`, so it can't send anything anywhere. The demo usually sits under the same domain as the portal, so browsers send it the portal's session cookie. That cookie is `HttpOnly`, so the demo's scripts can't read it, and the demo host never acts on it.
+
 ### Secrets at rest
 
 Authenticator seeds, SMS and SMTP credentials, OIDC client secrets and signing keys are encrypted with **AES-256-GCM**. The key comes from `SECRET_KEY` or `data/secret.key` (created with mode 600), never from the database.
