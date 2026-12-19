@@ -395,7 +395,8 @@ body.adm .err{min-height:0;display:block;padding:0;color:#b00000;font-size:11px;
 body.adm button{font-size:12px;color:#000}
 body.adm button.danger{color:#b00000}
 body.adm input,body.adm select{font-size:12px;color:#000}
-body.adm .newcode{display:inline-flex;gap:10px;align-items:center;background:#fffbe0;border:1px solid #c9b458;padding:5px 10px;margin:0 0 8px}
+body.adm .adm-sub{font-size:14px;margin:18px 0 6px}
+body.adm .newcode{display:inline-flex;flex-wrap:wrap;gap:10px;align-items:center;background:#fffbe0;border:1px solid #c9b458;padding:5px 10px;margin:0 0 8px}
 body.adm .newcode code{font-size:14px;font-weight:bold;letter-spacing:.06em}
 body.adm .form td{border:0;padding:3px 10px 3px 0;background:transparent}
 body.adm .form td:first-child{font-weight:bold;width:150px;font-size:11px;vertical-align:top;padding-top:6px}
@@ -597,3 +598,70 @@ pre.caddy{max-height:260px;overflow:auto;background:var(--s900);border:1px solid
 body.adm details summary{cursor:pointer;color:#0645ad}
 body.adm .tbl .form td{border:0;padding:2px 8px 2px 0}
 @media (max-width:640px){.wapp-fields,.row2{grid-template-columns:1fr}}
+
+/* ---------- Messages ---------- */
+.tile-badge{position:absolute;top:10px;right:10px;min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--amber);color:#2b1300;font-size:12px;font-weight:700;display:grid;place-items:center;box-shadow:0 0 10px rgba(255,157,66,.55);z-index:1}
+.msgwin{max-width:680px;height:min(640px,calc(100vh - 40px))}
+.msgwin .subbar{min-height:52px}
+.msgwin .btn.sm{height:34px;padding:0 14px;font-size:13.5px}
+.msg-switch{gap:12px;padding:0;color:var(--text-2)}
+.msg-back{display:inline-flex;align-items:center;gap:4px;font-size:13.5px}
+.msg-back svg{width:16px;height:16px}
+.msg-off{padding:28px 28px 10px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.msg-off .tile-icon{margin:0}
+.msg-off h3{font-size:18px}
+.msg-off p{max-width:440px;color:var(--text-2);font-size:14px;line-height:1.55}
+.msg-off .fine{color:var(--text-3);font-size:12.5px}
+.msg-h{padding:16px 18px 6px;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--text-3);font-weight:600}
+.msg-list{list-style:none;margin:0;padding:6px;overflow:auto;flex:1;min-height:0}
+.msg-row{width:100%;display:flex;align-items:center;gap:12px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.msg-row:hover,.msg-row:focus-visible{background:var(--s750);outline:none}
+.msg-row:focus-visible{box-shadow:inset 0 0 0 1px var(--glow-lo)}
+.msg-who{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.msg-who b{font-size:14.5px;font-weight:600}
+.msg-who small{font-size:13px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.msg-row.unread .msg-who small{color:var(--text)}
+.msg-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}
+.msg-side time{font-size:12px;color:var(--text-3)}
+.msg-count{min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--glow);color:#06202a;font-size:11.5px;font-weight:700;display:grid;place-items:center}
+.msg-empty{padding:28px 20px;text-align:center;color:var(--text-2);font-size:14px;list-style:none;display:flex;flex-direction:column;align-items:center;gap:6px}
+.msg-pick{padding:12px 14px 4px}
+.msg-tbar{justify-content:flex-start;gap:16px}
+.msg-with{display:flex;align-items:center;gap:10px;min-width:0}
+.msg-with>span:last-child{display:flex;flex-direction:column;min-width:0}
+.msg-with b{color:var(--text);font-size:14px;font-weight:600}
+.msg-with small{font-size:12px;color:var(--text-3)}
+.msg-log{gap:6px}
+.msg-log .msg{white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(78%,460px)}
+.msg.them{align-self:flex-start;background:var(--s700);border:1px solid var(--s600)}
+.msg.me+.msg.me,.msg.them+.msg.them{margin-top:-2px}
+.msg-day{align-self:center;margin:10px 0 4px;font-size:11.5px;color:var(--text-3);font-family:var(--mono)}
+.msg-seen{align-self:flex-end;font-size:11.5px;color:var(--text-3);margin:-2px 4px 0}
+.msg-note{margin:0;padding:8px 18px;font-size:13px;color:var(--amber);border-top:1px solid var(--s600);background:var(--amber-wash)}
+.msg-form{align-items:flex-end}
+.msg-form textarea{height:44px;min-height:44px;max-height:140px;padding:11px 14px;resize:none;line-height:1.4}
+.msg-form.sending button{opacity:.6}
+.msg-form textarea:disabled,.msg-form button:disabled{opacity:.5;cursor:not-allowed}
+@media (max-width:640px){.card.win{padding:0}.overlay:has(>.msgwin){padding:10px}.msgwin{height:calc(100vh - 20px);height:calc(100dvh - 20px)}.msg-log .msg{max-width:86%}}
+
+/* ---------- printed sign-up slip (admin console → New account → Print signup info) ---------- */
+#printslip{display:none}
+@media print{
+  @page{margin:16mm}
+  body.printing{background:#fff!important;color:#000!important}
+  body.printing>*:not(#printslip){display:none!important}
+  body.printing #printslip{display:block}
+  #printslip .slip{font:11.5pt/1.5 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;color:#000;max-width:150mm;border:1.5px dashed #777;border-radius:3mm;padding:9mm 10mm}
+  #printslip .slip-site{margin:0;font-size:10pt;text-transform:uppercase;letter-spacing:.12em;color:#444}
+  #printslip .slip h1{margin:1mm 0 3mm;font-size:20pt;line-height:1.2}
+  #printslip .slip h2{margin:6mm 0 2mm;font-size:12.5pt}
+  #printslip .slip p{margin:0 0 3mm}
+  #printslip .slip-creds{border-collapse:collapse;width:100%;margin:4mm 0 3mm}
+  #printslip .slip-creds th{text-align:left;font-weight:normal;color:#333;padding:2.2mm 4mm 2.2mm 0;white-space:nowrap;vertical-align:middle;width:1%}
+  #printslip .slip-creds td{padding:2.2mm 0;border-bottom:1px solid #ccc}
+  #printslip .slip-creds code{font:600 13pt/1.3 "DejaVu Sans Mono",Menlo,Consolas,monospace;color:#000;background:none;word-break:break-all}
+  #printslip .slip-creds .slip-pw{font-size:16pt;letter-spacing:.06em}
+  #printslip .slip ol{margin:0 0 4mm;padding-left:6mm}
+  #printslip .slip li{margin:0 0 1.5mm}
+  #printslip .slip-keep{font-size:9.5pt;color:#444;border-top:1px solid #ccc;padding-top:3mm;margin-top:5mm!important}
+}

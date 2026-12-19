@@ -1,10 +1,17 @@
 import { $, $$, esc, api, ApiError, every, later, svg, authShell, alertBox, setCard, bindSubmit, busy, otpHTML, bindOtp, copyText, app } from '../core.js';
 import { site } from '../site.js';
 
-const steps = (cur) => `<ol class="steps">${['Code', 'Details', 'Auth app', 'Email'].map((l, i) => `<li class="${i < cur ? 'done' : i === cur ? 'on' : ''}">${l}</li>`).join('')}</ol>`;
+// An account an admin started skips the code step: its steps are Details, Auth app, Email.
+let STARTER = null;
+const steps = (cur) => {
+  const labels = STARTER ? ['Details', 'Auth app', 'Email'] : ['Code', 'Details', 'Auth app', 'Email'];
+  const at = STARTER ? cur - 1 : cur;
+  return `<ol class="steps">${labels.map((l, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${l}</li>`).join('')}</ol>`;
+};
 const oops = (e) => (e instanceof ApiError ? e.message : 'Couldn’t reach the server. Check your connection and try again.');
 
-export function viewSignup() {
+export async function viewSignup(q) {
+  STARTER = null;
   app().innerHTML = authShell('<div class="card frame" id="card"></div>', '<p>Already have an account? <a class="lnk" href="/">Sign in</a></p>', site.name);
   const card = $('#card');
   let step = 'code', approved = false, lastAppr = '';
@@ -15,7 +22,7 @@ export function viewSignup() {
   const apprBox = () => `<div id="appr">${lastAppr}</div>`;
 
   every(3000, async () => {
-    if (step === 'code' || step === 'done' || step === 'totp') return;
+    if (STARTER || step === 'code' || step === 'done' || step === 'totp') return;
     try {
       const st = await api('GET', '/api/signup/status');
       const h = approvalHTML(st);
@@ -53,16 +60,16 @@ export function viewSignup() {
     step = 'details';
     setCard(card, `
       ${steps(1)}
-      <h1>Your details</h1>
-      <p class="lede">This account signs you in to every ${esc(site.name)} app.</p>
-      ${apprBox()}
+      <h1>${STARTER ? 'Finish your account' : 'Your details'}</h1>
+      <p class="lede">${STARTER ? `An administrator made this account for you. Add your details and choose your own password. It signs you in to every ${esc(site.name)} app.` : `This account signs you in to every ${esc(site.name)} app.`}</p>
+      ${STARTER ? '' : apprBox()}
       <div id="ferr"></div>
       <form id="f" novalidate>
         <div class="field"><label for="name">Full name</label><input class="input" id="name" autocomplete="name" value="${esc(d.name || '')}"></div>
         <div class="field"><label for="email">Email</label><input class="input" id="email" type="email" autocomplete="email" value="${esc(d.email || '')}"><span class="hint">You’ll confirm this before the account works.</span></div>
         <div class="field"><label for="phone">Mobile number</label><input class="input" id="phone" type="tel" autocomplete="tel" placeholder="+1 555 555 0123" value="${esc(d.phone || '')}"><span class="hint">Sign-in codes for new devices are texted here.</span></div>
-        <div class="field"><label for="username">Username</label><input class="input" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(d.username || '')}"></div>
-        <div class="field"><label for="password">Password</label><input class="input" id="password" type="password" autocomplete="new-password"><span class="hint">At least 12 characters.</span></div>
+        <div class="field"><label for="username">Username</label><input class="input" id="username" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(STARTER?.username || d.username || '')}" ${STARTER ? 'readonly aria-readonly="true"' : ''}>${STARTER ? '<span class="hint">Chosen by your administrator.</span>' : ''}</div>
+        <div class="field"><label for="password">${STARTER ? 'New password' : 'Password'}</label><input class="input" id="password" type="password" autocomplete="new-password"><span class="hint">${STARTER ? 'At least 12 characters, and not the temporary password.' : 'At least 12 characters.'}</span></div>
         <div class="field"><label for="password2">Confirm password</label><input class="input" id="password2" type="password" autocomplete="new-password"></div>
         <label class="check"><input type="checkbox" id="newsletter" ${d.newsletter ? 'checked' : ''}><span>Email me news and updates about ${esc(site.name)} (optional).</span></label>
         <button class="btn primary block" type="submit">Continue</button>
@@ -134,6 +141,13 @@ export function viewSignup() {
       <a class="btn ghost block" href="/">Back to sign in</a>`);
   }
 
+  // Signed in with a temporary password: carry on with the account the admin started.
+  if (q?.get('finish')) {
+    try {
+      const st = await api('GET', '/api/signup/status');
+      if (st.starter) { STARTER = st.starter; return renderDetails(); }
+    } catch (e) { return renderCode(oops(e)); }
+  }
   renderCode();
 }
 

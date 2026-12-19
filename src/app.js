@@ -14,10 +14,13 @@ import { createSessions } from './services/sessions.js';
 import { createMessaging } from './services/messaging.js';
 import { createApps } from './services/apps.js';
 import { createNews } from './services/news.js';
+import { createStarters } from './services/starters.js';
+import { createMessages } from './services/messages.js';
 import { createGuards } from './routes/guards.js';
 import { authRoutes } from './routes/auth.js';
 import { signupRoutes } from './routes/signup.js';
 import { meRoutes } from './routes/me.js';
+import { messagesRoutes } from './routes/messages.js';
 import { adminRoutes } from './routes/admin.js';
 import { setupRoutes } from './routes/setup.js';
 import { gatewayRoutes } from './routes/gateway.js';
@@ -44,6 +47,10 @@ export function createContext(config, { log = console } = {}) {
   ctx.apps = createApps(db, sealer);
   ctx.apps.repairExtras();
   ctx.news = createNews(db);
+  ctx.starters = createStarters(db);
+  ctx.messages = createMessages(db, sealer);
+  // Installs from before Messages existed get its tile once; removing it in the admin console then sticks.
+  if (settings.site().setupComplete && !settings.get('builtinMessages')) { ctx.apps.addBuiltin('messages'); settings.set('builtinMessages', true); }
   ctx.guards = createGuards(ctx);
   ctx.limit = createLimiter({ factor: config.env === 'test' && !config.strictLimits ? 100 : 1 });
   ctx.oidc = null;
@@ -94,6 +101,7 @@ export function createApp(ctx) {
   app.use('/api/signup', signupRoutes(ctx));
   app.use('/api/gateway', gatewayRoutes(ctx));
   app.use('/api/admin', adminRoutes(ctx));
+  app.use('/api/messages', messagesRoutes(ctx));
   app.use('/api', meRoutes(ctx));
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'not_found', 'No such endpoint.')));
 

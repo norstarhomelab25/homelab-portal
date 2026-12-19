@@ -43,6 +43,7 @@ export async function viewSignin(q) {
       if (!ctx.lastU || !p.value) return renderCreds('Enter your username and password.');
       try {
         const r = await busy($('button[type=submit]', card), 'Signing in…', 700, () => api('POST', '/api/auth/login', { username: ctx.lastU, password: p.value }));
+        if (r.next === 'finish-account') return go('/signup?finish=1');
         Object.assign(ctx, r, { sawSms: r.next === 'sms' });
         r.next === 'sms' ? renderSms() : renderTotp();
       } catch (e) { handle(e, renderCreds); }
@@ -87,7 +88,7 @@ export async function viewSignin(q) {
       <div class="row-between"><span class="fine">Signing in as <b style="color:var(--text-2)">${esc(ctx.lastU)}</b></span><button class="lnk" id="back" type="button">Start over</button></div>`, !err);
     const otp = bindOtp($('.otp', card), async (code) => {
       try {
-        const r = await api('POST', '/api/auth/totp', { code });
+        const r = await api('POST', '/api/auth/totp', { code, clientTime: Date.now() });
         setCard(card, `<div class="welcome" role="status"><div class="big-icon">${svg('check')}</div><h1>Welcome back, ${esc(firstName(r.name))}</h1><p class="lede">${next ? 'Taking you to your app…' : 'Opening your launcher…'}</p><div class="bar"><i></i></div></div>`);
         later(900, () => (next ? location.assign(next) : go('/launch')));
       } catch (e) { handle(e, (m) => { renderTotp(m); $('.otp', card)?.classList.add('bad'); }); }

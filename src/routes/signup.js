@@ -1,10 +1,11 @@
 // Invite-only sign-up: code -> details (admin approves meanwhile) -> authenticator -> email confirmation.
+// An account an admin started (see services/starters.js) enters here already approved, with its username fixed.
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { COOKIES, cookieOptions } from '../cookies.js';
 import { fail, clientIp, userAgent, str, requireHttps } from '../http.js';
 import { randomToken, sha256, shortId } from '../security/crypto.js';
-import { hashPassword, passwordProblem } from '../security/passwords.js';
+import { hashPassword, verifyPassword, passwordProblem } from '../security/passwords.js';
 import { newTotpSecret, verifyTotp, otpauthUri, currentStep } from '../security/totp.js';
 import { normalizePhone } from '../services/messaging.js';
 
@@ -21,8 +22,14 @@ export function signupRoutes(ctx) {
     const token = req.cookies[COOKIES.signup];
     const s = token && db.get('SELECT * FROM signups WHERE id = ?', sha256(token));
     if (!s) fail(404, 'no_signup', 'This sign-up isn’t active any more. Ask an administrator for a new code.');
-    return { ...s, details: s.details ? JSON.parse(s.details) : null };
+    const starter = s.starter_id ? ctx.starters.byId(s.starter_id) : null;
+    if (starter && starter.expires_at <= Date.now()) fail(410, 'expired', 'This new account’s temporary password has expired. Ask an administrator for a new one.');
+    return { ...s, starter, details: s.details ? JSON.parse(s.details) : null };
   }
+  /** A username someone else is already using or has been promised. */
+  const usernameTaken = (username, s) => !!(users.byUsername(username)
+    || db.all('SELECT details FROM signups WHERE id != ? AND details IS NOT NULL', s.id).some((x) => JSON.parse(x.details).username === username)
+    || (ctx.starters.active(username) && s.starter?.username !== username));
 
   r.post('/start', limit('signup', 10, 60e3), (req, res) => {
     requireHttps(req, config, settings.site().portalUrl);
@@ -46,7 +53,7 @@ export function signupRoutes(ctx) {
 
   r.get('/status', (req, res) => {
     const s = current(req);
-    res.json({ approved: !!s.approved_at, denied: !!s.denied_at, hasDetails: !!s.details });
+    res.json({ approved: !!s.approved_at, denied: !!s.denied_at, hasDetails: !!s.details, starter: s.starter ? { username: s.starter.username } : null });
   });
 
   r.post('/details', limit('signup', 20, 60e3), async (req, res) => {
@@ -54,7 +61,7 @@ export function signupRoutes(ctx) {
     if (s.denied_at) fail(403, 'denied', 'An administrator declined this sign-up.');
     const v = {
       name: str(req.body.name, 80), email: str(req.body.email, 200).toLowerCase(), phone: normalizePhone(str(req.body.phone, 30)),
-      username: str(req.body.username, 24).toLowerCase(), newsletter: !!req.body.newsletter,
+      username: s.starter ? s.starter.username : str(req.body.username, 24).toLowerCase(), newsletter: !!req.body.newsletter,
     };
     const password = typeof req.body.password === 'string' ? req.body.password : '';
     const bad = (field, message) => fail(400, 'invalid', message, { field });
@@ -62,11 +69,11 @@ export function signupRoutes(ctx) {
     if (!EMAIL_RE.test(v.email)) bad('email', 'Enter a valid email address.');
     if (!v.phone || v.phone.replace(/\D/g, '').length < 10) bad('phone', 'Enter a mobile number that can receive texts.');
     if (!USERNAME_RE.test(v.username)) bad('username', 'Usernames are 3–24 characters: letters, numbers, dots, dashes or underscores.');
-    const taken = users.byUsername(v.username) || db.all('SELECT details FROM signups WHERE id != ? AND details IS NOT NULL', s.id).some((x) => JSON.parse(x.details).username === v.username);
-    if (taken) bad('username', 'That username is taken.');
+    if (usernameTaken(v.username, s)) bad('username', 'That username is taken.');
     if (users.byEmail(v.email)) bad('email', 'There’s already an account with that email.');
     const pw = passwordProblem(password);
     if (pw) bad('password', pw);
+    if (s.starter && await verifyPassword(password, s.starter.password_hash)) bad('password', 'Choose a new password of your own, not the temporary one.');
     db.run('UPDATE signups SET details = ?, password_hash = ? WHERE id = ?', JSON.stringify(v), await hashPassword(password), s.id);
     res.json({ approved: !!s.approved_at });
   });
@@ -87,19 +94,22 @@ export function signupRoutes(ctx) {
     if (verifyTotp(secret, str(req.body.code, 6)) == null) fail(401, 'invalid', 'That code doesn’t match. Check the key was entered exactly, then try the newest code.');
     const d = s.details;
     if (users.byUsername(d.username)) fail(409, 'taken', 'That username was just taken. Go back and pick another.');
+    if (users.byEmail(d.email)) fail(409, 'taken', 'There’s already an account with that email. Go back and use another.');
     const mailOn = messaging.mailEnabled();
     const emailToken = randomToken();
     const user = await users.create({
       username: d.username, name: d.name, email: d.email, phone: d.phone, passwordHash: s.password_hash, totpSecret: secret,
       newsletter: d.newsletter, status: mailOn ? 'unconfirmed' : 'active', emailToken: mailOn ? sha256(emailToken) : null,
+      role: s.starter ? s.starter.role : 'user',
     });
     users.setTotpStep(user.id, currentStep());
     db.tx(() => {
       db.run('UPDATE invites SET used_at = ? WHERE code = ?', Date.now(), s.code);
       db.run('DELETE FROM signups WHERE id = ?', s.id);
+      if (s.starter) ctx.starters.remove(s.starter.id);   // the temporary password stops working
     });
     res.clearCookie(COOKIES.signup, { path: '/api/signup' });
-    audit.log('account.created', { username: user.username }, { actor: user.username, ip: clientIp(req) });
+    audit.log('account.created', { username: user.username, ...(s.starter ? { startedBy: s.starter.created_by } : {}) }, { actor: user.username, ip: clientIp(req) });
     let emailSent = false;
     if (mailOn) {
       const site = settings.site();

@@ -134,6 +134,8 @@ export function setupRoutes(ctx) {
       if (chat) apps.addBuiltin('chat');
       apps.addBuiltin('admin');
       apps.addBuiltin('news');
+      apps.addBuiltin('messages');
+      settings.set('builtinMessages', true);
       settings.set('site', { name, domain, portalUrl, cookieDomain: local ? null : domain, serverIp, acmeEmail, setupComplete: true, setupAt: Date.now() });
       ctx.db.run("DELETE FROM settings WHERE key = 'setupCode'");
     });

@@ -2,11 +2,12 @@
 import { Router } from 'express';
 import { COOKIES, cookieOptions } from '../cookies.js';
 import { fail, clientIp, userAgent, str, deviceLabel, requireHttps } from '../http.js';
-import { randomToken, sha256, sixDigitCode, safeEqual } from '../security/crypto.js';
+import { randomToken, sha256, sixDigitCode, safeEqual, shortId } from '../security/crypto.js';
 import { verifyPassword, burnTime } from '../security/passwords.js';
-import { verifyTotp } from '../security/totp.js';
+import { verifyTotp, usedTotp, clockProblem, roughDuration } from '../security/totp.js';
 
 const LOCKED = 'This account is locked after too many unsuccessful attempts. An administrator can unlock it.';
+const STARTER_LOCKED = 'Too many wrong passwords for this new account. Ask an administrator for a new temporary password.';
 export const maskPhone = (p) => (p ? `•••• ${String(p).replace(/\D/g, '').slice(-4)}` : null);
 
 export function authRoutes(ctx) {
@@ -16,6 +17,30 @@ export function authRoutes(ctx) {
 
   const meta = (req) => ({ ip: clientIp(req) });
   const attemptsMsg = (left) => ` ${left} ${left === 1 ? 'attempt' : 'attempts'} left before the account is locked.`;
+
+  /** A failed authenticator code: if a clock problem means no code can work, say so (and log it) instead of "isn't right". */
+  function clockNote(req, user) {
+    const p = clockProblem({ clientTime: Number(req.body?.clientTime), lastStep: user.totp_last_step });
+    if (!p) return null;
+    const d = roughDuration(p.seconds);
+    if (p.kind === 'skew') {
+      ctx.log?.warn?.(`Sign-in: ${user.username}'s device clock and the server's differ by ${p.seconds} s. Authenticator codes fail until the server's time is right.`);
+      return `The server’s clock is ${d} ${p.seconds > 0 ? 'behind' : 'ahead of'} this device’s, so authenticator codes won’t match. Set the server’s time right (turn on automatic time), then try again.`;
+    }
+    ctx.log?.warn?.(`Sign-in: the server's clock went back ${p.seconds} s since ${user.username} last used a code; codes are refused until it catches up, or until \`homelab-portal unlock ${user.username}\`.`);
+    return `The server’s clock has gone back since your last sign-in, so codes won’t be accepted for ${d}. An admin can clear this by unlocking the account.`;
+  }
+
+  /** A refused authenticator code. A code that was already used is a right code typed twice, so it doesn't count. */
+  function refuseCode(req, user, code, stage) {
+    const clock = clockNote(req, user);
+    if (usedTotp(users.totpSecret(user), code, { lastStep: user.totp_last_step })) {
+      audit.log('login.code_reused', { username: user.username, stage }, meta(req));
+      fail(401, clock ? 'clock' : 'used', clock ?? 'That code was already used. Wait for the next one in your authenticator app (they change every 30 seconds), then enter that. This didn’t count as a wrong attempt.');
+    }
+    const left = failed(req, user, stage);
+    fail(401, clock ? 'clock' : 'invalid', (clock ?? 'That code isn’t right. Use the newest code in your authenticator app; they change every 30 seconds.') + attemptsMsg(left), { attemptsLeft: left });
+  }
 
   function challenge(req) {
     const token = req.cookies[COOKIES.login];
@@ -53,6 +78,19 @@ export function authRoutes(ctx) {
     audit.log('login.success', { username: user.username, method, device: deviceLabel(userAgent(req)) }, { actor: user.username, ip: clientIp(req) });
   }
 
+  function finishStarter(req, res, starter) {
+    const token = randomToken();
+    db.tx(() => {
+      db.run('DELETE FROM signups WHERE starter_id = ?', starter.id);   // one sign-up per new account; the latest wins
+      db.run('INSERT INTO signups (id, public_id, code, created_at, approved_at, starter_id, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        sha256(token), shortId(), 'starter', Date.now(), Date.now(), starter.id, clientIp(req), userAgent(req));
+      db.run('UPDATE starters SET failed_attempts = 0 WHERE id = ?', starter.id);
+    });
+    res.cookie(COOKIES.signup, token, cookieOptions(config, settings, { path: '/api/signup', maxAge: 2 * 3600e3 }));
+    audit.log('starter.signed_in', { username: starter.username }, { actor: starter.username, ip: clientIp(req) });
+    res.json({ next: 'finish-account' });
+  }
+
   r.post('/login', limit('login', 10, 60e3), async (req, res) => {
     requireHttps(req, config, settings.site().portalUrl);
     const username = str(req.body.username, 64).toLowerCase();
@@ -60,6 +98,17 @@ export function authRoutes(ctx) {
     if (!username || !password) fail(400, 'missing', 'Enter your username and password.');
     const user = users.byUsername(username);
     const max = settings.security().maxFailedAttempts;
+    // An account an admin started: the temporary password opens the sign-up steps to finish it.
+    const starter = !user && ctx.starters.active(username);
+    if (starter) {
+      if (starter.failed_attempts >= max) { await burnTime(password); fail(423, 'locked', STARTER_LOCKED); }
+      if (await verifyPassword(password, starter.password_hash)) return finishStarter(req, res, starter);
+      ctx.starters.failed(starter.id);
+      const left = max - starter.failed_attempts - 1;
+      audit.log('login.failed', { username, stage: 'password', newAccount: true, attemptsLeft: left }, meta(req));
+      if (left <= 0) fail(423, 'locked', STARTER_LOCKED);
+      fail(401, 'invalid', 'That username and password don’t match.' + attemptsMsg(left), { attemptsLeft: left });
+    }
     if (!user) {
       await burnTime(password);
       const t = unknownTries.get(username) || { n: 0, at: 0 };
@@ -117,11 +166,9 @@ export function authRoutes(ctx) {
   r.post('/totp', limit('totp', 10, 60e3), (req, res) => {
     const { c, user } = challenge(req);
     if (c.stage !== 'totp') fail(409, 'wrong_step', 'Start again.');
-    const step = verifyTotp(users.totpSecret(user), str(req.body.code, 6), { lastStep: user.totp_last_step });
-    if (step == null) {
-      const left = failed(req, user, 'totp');
-      fail(401, 'invalid', 'That code isn’t right, or it was already used. Codes change every 30 seconds.' + attemptsMsg(left), { attemptsLeft: left });
-    }
+    const code = str(req.body.code, 6);
+    const step = verifyTotp(users.totpSecret(user), code, { lastStep: user.totp_last_step });
+    if (step == null) refuseCode(req, user, code, 'totp');
     users.setTotpStep(user.id, step);
     users.clearFailures(user.id);
     db.run('DELETE FROM login_challenges WHERE id = ?', c.id);
@@ -151,11 +198,9 @@ export function authRoutes(ctx) {
   // Admin verification ("step-up"): a fresh TOTP before the admin console or News Sender.
   r.post('/elevate', limit('totp', 10, 60e3), guards.requireAdmin, (req, res) => {
     const user = users.byId(req.user.id);
-    const step = verifyTotp(users.totpSecret(user), str(req.body.code, 6), { lastStep: user.totp_last_step });
-    if (step == null) {
-      const left = failed(req, user, 'elevation');
-      fail(401, 'invalid', 'That code isn’t right, or it was already used.' + attemptsMsg(left), { attemptsLeft: left });
-    }
+    const code = str(req.body.code, 6);
+    const step = verifyTotp(users.totpSecret(user), code, { lastStep: user.totp_last_step });
+    if (step == null) refuseCode(req, user, code, 'elevation');
     users.setTotpStep(user.id, step);
     users.clearFailures(user.id);
     sessions.elevate(req.session);

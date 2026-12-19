@@ -1,5 +1,6 @@
-import { $, $$, esc, api, ApiError, go, on, every, later, sleep, svg, EMBLEM, busy, overlay, scrollHint, initials, firstName, ROLE, setMotionPref, app, bindSubmit } from '../core.js';
+import { $, $$, esc, api, ApiError, go, on, every, later, sleep, svg, EMBLEM, busy, overlay, ask, scrollHint, initials, firstName, ROLE, setMotionPref, app, bindSubmit } from '../core.js';
 import { site } from '../site.js';
+import { openMessages } from './messages.js';
 
 // Inside the phone app there are no tabs: apps open in the same view and its bar brings you back.
 const IN_APP = /HomelabPortalApp\//.test(navigator.userAgent);
@@ -58,6 +59,7 @@ export async function viewLaunch() {
       <button class="tile" type="button" data-app="${esc(a.id)}" style="--i:${i}">
         ${a.adminOnly ? '<span class="tag admin">Admin</span>' : ''}
         <span class="tile-corner tl" aria-hidden="true"></span><span class="tile-corner" aria-hidden="true"></span>
+        ${a.id === 'messages' ? msgBadge() : ''}
         <span class="tile-icon">${svg(a.icon)}</span>
         <span class="tile-name">${esc(a.name)}</span>
         <span class="tile-sub">${esc(a.description || '')}</span>
@@ -102,6 +104,7 @@ export async function viewLaunch() {
       if (a.id === 'admin') return go('/admin');
       if (a.id === 'news') return go('/news-sender');
       if (a.id === 'chat') return openChat(fromEl);
+      if (a.id === 'messages') return openMsgs(fromEl);
       return;
     }
     const { ov, close } = overlay(`
@@ -120,6 +123,31 @@ export async function viewLaunch() {
       if (i < lis.length) { i++; later(450, stepf); } else if (!cancelled) location.assign(a.url);
     };
     stepf();
+  }
+
+  // ---------- messages ----------
+  // The unread count shows on the Messages tile. It's checked quietly (x-heartbeat), so a launcher left open
+  // doesn't count as activity.
+  const msgBadge = () => { const n = me.messages?.unread || 0; return n ? `<span class="tile-badge" aria-label="${n} unread">${n > 9 ? '9+' : n}</span>` : ''; };
+  function paintMsgBadge() {
+    const t = $('.tile[data-app="messages"]'); if (!t) return;
+    $('.tile-badge', t)?.remove();
+    t.insertAdjacentHTML('afterbegin', msgBadge());
+    t.setAttribute('aria-label', `Messages${me.messages?.unread ? `, ${me.messages.unread} unread` : ''}`);
+  }
+  let msgWinOpen = false;
+  async function checkMessages() {
+    if (!me.messages || msgWinOpen || document.hidden) return;
+    try { const r = await api('GET', '/api/messages/unread', undefined, { headers: { 'x-heartbeat': '1' } }); Object.assign(me.messages, r); paintMsgBadge(); }
+    catch (e) { if (e instanceof ApiError && e.status === 401) endedSession(e); else if (e instanceof ApiError && e.status === 404) { me.messages = null; paintMsgBadge(); } }
+  }
+  function openMsgs(fromEl) {
+    msgWinOpen = true;
+    openMessages({
+      me, fromEl, onEnded: endedSession,
+      onChange: (st) => { if (!me.messages) return; const was = me.messages.on; Object.assign(me.messages, st); paintMsgBadge(); if (was !== st.on) renderMenu(); },
+      onClosed: () => { msgWinOpen = false; checkMessages(); },
+    });
   }
 
   // ---------- chat (Ollama) ----------
@@ -181,6 +209,8 @@ export async function viewLaunch() {
           <label class="switch">Reduce motion<input type="checkbox" data-pref="motion" ${p.motion ? 'checked' : ''}></label>
           ${IN_APP ? '' : `<label class="switch">Open apps in a new tab<input type="checkbox" data-pref="newTab" ${p.newTab !== false ? 'checked' : ''}></label>`}
           <label class="switch">News emails<input type="checkbox" id="newsletter" ${u.newsletter ? 'checked' : ''}></label>
+          ${me.messages ? `<label class="switch">Messages<input type="checkbox" id="msgson" ${me.messages.on ? 'checked' : ''}></label>
+          <p class="fine">${me.messages.on ? 'People here who have Messages on can message you.' : 'Turn on to message people here, and let them message you.'} Administrators can’t read your messages.</p>` : ''}
         </div>
         <div class="menu-sec"><h4>Security</h4>
           <p>${me.session.trustedDevice ? 'This device is trusted, so text codes are skipped here. <button class="lnk" id="forget" type="button">Forget this device</button>' : 'This device isn’t trusted. You’ll get a text code each time you sign in here.'}</p>
@@ -203,6 +233,13 @@ export async function viewLaunch() {
       };
     });
     $('#newsletter').onchange = (e) => { u.newsletter = e.target.checked; api('PUT', '/api/me/newsletter', { subscribed: e.target.checked }).catch(() => {}); };
+    const ms = $('#msgson');
+    if (ms) ms.onchange = async () => {
+      const want = ms.checked;
+      if (!want && !(await ask({ title: 'Turn off Messages?', msg: 'Nobody will be able to message you, and you won’t be able to send messages, until you turn it back on. Your conversations stay.', ok: 'Turn off' }))) { ms.checked = true; return; }
+      try { me.messages.on = (await api('PUT', '/api/messages/on', { on: want })).on; } catch { ms.checked = !want; return; }
+      const y = $('#menu .menu-scroll').scrollTop; renderMenu(); $('#menu .menu-scroll').scrollTop = y;
+    };
     const fg = $('#forget');
     if (fg) fg.onclick = async (e) => { await busy(e.currentTarget, 'Forgetting…', 450, () => api('POST', '/api/me/forget-device', {})); me.session.trustedDevice = false; renderMenu(); };
     $('#signout').onclick = async (e) => { await busy(e.currentTarget, 'Signing out…', 600, () => api('POST', '/api/auth/logout', {}).catch(() => {})); go('/?bye=1'); };
@@ -260,6 +297,8 @@ export async function viewLaunch() {
   }
   tick(); every(1000, tick);
   every(5 * 60_000, loadNews);
+  every(30_000, checkMessages);
+  on(document, 'visibilitychange', () => { if (!document.hidden) checkMessages(); });
 
   renderMenu(); renderBell(); renderGrid(); loadNews();
 }

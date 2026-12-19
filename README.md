@@ -10,7 +10,8 @@ A private, invite-only front door for a home server. People sign in once, with a
 - **A launcher.** A home screen of app tiles with a news feed, the person's quotas and AI credits, and their preferences.
 - **A gateway for your apps.** Caddy asks the portal "is this person signed in?" before passing a request to Nextcloud, Immich, Jellyfin or anything else. Paths that phone and desktop apps need can be let through.
 - **Single sign-on.** A built-in OpenID Connect provider (using the certified [oidc-provider](https://github.com/panva/node-oidc-provider) library) signs people into Nextcloud, Immich, Jellyfin and others with their portal account, and passes storage quotas along.
-- **Invite-only accounts.** An admin makes a short-lived sign-up code. The new person fills in their details while an admin approves them, then sets up their authenticator and confirms their email.
+- **Invite-only accounts.** An admin makes a short-lived sign-up code. The new person fills in their details while an admin approves them, then sets up their authenticator and confirms their email. Or an admin starts the account with just a username and a temporary password, and the person signs in with those once to add their details, choose their own password and set up their authenticator.
+- **Messages.** Private one-to-one chat between people who have it turned on, either themselves or by an admin. Admins can switch it on or off for someone but can't read anyone's messages.
 - **An admin console.** Users, approvals, sign-up codes, apps, sessions, an audit log with CSV export, and settings. Admin pages ask for a fresh authenticator code every 15 minutes.
 - **News.** A News Sender for emailing the newsletter, which also posts to the bell on everyone's launcher.
 - **Local AI chat** through Ollama, with monthly credits per person.
@@ -103,6 +104,10 @@ docker compose exec portal homelab-portal caddyfile
 docker compose exec portal homelab-portal setup-code     # before setup is finished
 ```
 
+With Portainer, open the portal's container, choose **Console**, pick `/bin/sh` as the command (the image has no bash), connect, and type the same commands without `docker compose exec portal`.
+
+**Authenticator codes keep being refused?** Codes only work when the server's clock is right. The sign-in page says so when your device's clock and the server's differ by more than a minute, and `unlock` prints the server's time. On a Linux host, `timedatectl` shows whether automatic time is on, and `sudo timedatectl set-ntp true` turns it on. If the clock is right and codes still fail, the authenticator app probably holds an old entry: `reset-totp` prints a new key to add, which replaces the old one.
+
 ## Backups and updates
 
 Everything lives in `./data`: the SQLite database (`portal.db`) and the encryption key (`secret.key`, unless you set `SECRET_KEY` in `.env`). Back up both together; the database's secrets can't be read without the key.
@@ -128,6 +133,7 @@ The database upgrades itself on start, and your data in `./data` (or the volume)
 ## More
 
 - [docs/configuration.md](docs/configuration.md): environment variables and every setting.
+- [docs/sharing.md](docs/sharing.md): sharing a Nextcloud folder or Immich photos between two people.
 - [docs/development.md](docs/development.md): running it locally, tests, and how the code is organised.
 - [SECURITY.md](SECURITY.md): the security model, and how to report a problem.
 - [CONTRIBUTING.md](CONTRIBUTING.md)

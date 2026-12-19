@@ -30,8 +30,10 @@ export const PRESETS = {
     redirectUris: (u) => [`${u}/auth/login`, `${u}/user-settings`, `${u}/api/oauth/mobile-redirect`],
   },
   jellyfin: {
-    name: 'Jellyfin', description: 'Movies & shows', icon: 'play', subdomain: 'jellyfin', port: 8096, protect: 'web',
-    // Jellyfin's apps use the whole API, so only the web client is behind the gateway.
+    // No gateway check by default. Jellyfin's phone apps load its web client from the server, so a gateway on
+    // /web signs them out whenever the portal session ends; and its API, which every app uses, can't be behind
+    // the gateway anyway. Jellyfin's own sign-in (by single sign-on) doesn't expire. "web" stays available.
+    name: 'Jellyfin', description: 'Movies & shows', icon: 'play', subdomain: 'jellyfin', port: 8096, protect: 'off',
     webOnlyPaths: ['/', '/web', '/web/*'],
     redirectUris: (u) => [`${u}/sso/OID/redirect/portal`, `${u}/sso/OID/r/portal`],
   },
@@ -46,7 +48,14 @@ export const BUILTINS = {
   admin: { name: 'Admin console', description: 'Users, apps & codes', icon: 'gear', roles: ADMINS, sort: 900 },
   news: { name: 'News Sender', description: 'Newsletter & news feed', icon: 'megaphone', roles: ADMINS, sort: 910 },
   chat: { name: 'Chat', description: 'Local AI', icon: 'chat', roles: ALL, sort: 800 },
+  messages: { name: 'Messages', description: 'Talk to people here', icon: 'message', roles: ALL, sort: 790 },
 };
+
+/** The gateway modes that make sense for an app: "web" only for presets that know which paths their apps use. */
+export function gatewayModes(a) {
+  const p = PRESETS[a.preset];
+  return ['full', ...(p?.webOnlyPaths || p?.nativePaths ? ['web'] : []), 'off'];
+}
 
 export function createApps(db, sealer) {
   const parse = (a) => a && ({ ...a, roles: JSON.parse(a.roles), redirectUris: JSON.parse(a.oidc_redirect_uris) });
@@ -71,6 +80,7 @@ export function createApps(db, sealer) {
     },
     clientSecret: (a) => (a.oidc_client_secret ? sealer.open(a.oidc_client_secret) : null),
     remove: (id) => db.run('DELETE FROM apps WHERE id = ?', id),
+    setProtect: (id, protect) => db.run('UPDATE apps SET protect = ? WHERE id = ?', protect, id),
 
     /** Adds a preset (and its extra tiles) for a service on this server. */
     addPreset(key, { domain, upstream, subdomain, roles }) {

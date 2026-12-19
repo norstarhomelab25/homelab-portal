@@ -71,6 +71,7 @@ const I = {
   tasks: '<path d="m4 6 1.8 1.8L9 4.5M4 12l1.8 1.8L9 10.5M4 18l1.8 1.8L9 16.5M12 6h8M12 12h8M12 18h8"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16.2 6.8l2.4 2.4M13.6 9.4l2 2"/>',
   chat: '<path d="M20 12a7.5 7.5 0 0 1-11 6.63L4 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/><path d="M12 8.4l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/>',
+  message: '<path d="M20 12a7.5 7.5 0 0 1-11 6.63L4 20l1.4-4.2A7.5 7.5 0 1 1 20 12z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/>',
   monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
   terminal: '<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9.5 3 2.5-3 2.5M12.5 15H17"/>',
   app: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',

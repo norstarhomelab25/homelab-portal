@@ -147,6 +147,31 @@ const MIGRATIONS = [
    );
    CREATE INDEX oidc_uid ON oidc_store(uid);
    CREATE INDEX oidc_grant ON oidc_store(grant_id);`,
+
+  // 0.2: accounts an admin starts (username + temporary password) and the person finishes;
+  // private messages between people who have Messages turned on.
+  `CREATE TABLE starters (
+     id            INTEGER PRIMARY KEY,
+     username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+     password_hash TEXT NOT NULL,             -- the temporary password
+     role          TEXT NOT NULL CHECK (role IN ('admin','user')),
+     created_by    TEXT NOT NULL,
+     created_at    INTEGER NOT NULL,
+     expires_at    INTEGER NOT NULL,
+     failed_attempts INTEGER NOT NULL DEFAULT 0
+   );
+   ALTER TABLE signups ADD COLUMN starter_id INTEGER REFERENCES starters(id) ON DELETE CASCADE;
+   ALTER TABLE users ADD COLUMN messages_on INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE messages (
+     id           INTEGER PRIMARY KEY,
+     sender_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     recipient_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     body         TEXT NOT NULL,              -- sealed: unreadable without the server's key
+     created_at   INTEGER NOT NULL,
+     read_at      INTEGER
+   );
+   CREATE INDEX messages_pair ON messages(sender_id, recipient_id, id);
+   CREATE INDEX messages_unread ON messages(recipient_id, read_at);`,
 ];
 
 export function openDatabase(dataDir) {

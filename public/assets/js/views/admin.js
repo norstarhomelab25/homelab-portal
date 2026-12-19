@@ -3,9 +3,48 @@ import { $, $$, esc, api, ApiError, go, on, every, ask, bindSubmit, copyText, RO
 import { site } from '../site.js';
 import { endedSession, heartbeat } from './launcher.js';
 
-let TAB = 'users', USER_Q = '', LOG_Q = '', NEWCODE = null;
+let TAB = 'users', USER_Q = '', LOG_Q = '', NEWCODE = null, NEWSTARTER = null;   // NEWSTARTER: a temporary password, shown once
 const utc = (t) => new Date(t).toISOString().replace('T', ' ').slice(0, 19);
 const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// Phone-app web views can't print, so the print button is left out there.
+const IN_APP = /HomelabPortalApp\//.test(navigator.userAgent);
+
+/** A printable slip to hand to someone whose account an admin started. Times are in the reader's local time. */
+function starterSlip(ns) {
+  const until = new Date(ns.expiresAt).toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  const url = ns.signInUrl || location.origin;
+  return `<div class="slip">
+    <p class="slip-site">${esc(site.name)}</p>
+    <h1>Your new account</h1>
+    <p>An administrator made an account for you. Sign in with the details below to finish setting it up.</p>
+    <table class="slip-creds">
+      <tr><th>Sign in at</th><td><code>${esc(url)}</code></td></tr>
+      <tr><th>Username</th><td><code>${esc(ns.username)}</code></td></tr>
+      <tr><th>Temporary password</th><td><code class="slip-pw">${esc(ns.password)}</code></td></tr>
+    </table>
+    <p class="slip-until">Use it before <b>${esc(until)}</b>. After that, ask for a new one.</p>
+    <h2>What happens next</h2>
+    <ol>
+      <li>Go to the address above and sign in with your username and temporary password.</li>
+      <li>Add your name, email address and mobile number.</li>
+      <li>Choose your own password. The temporary one stops working once you’re done.</li>
+      <li>Set up an authenticator app on your phone (Nextcloud Authenticator, iCloud Passwords, Aegis or similar). You’ll use its 6-digit code each time you sign in.</li>
+      ${ns.confirmEmail ? '<li>Open the email we send you and confirm your address.</li>' : ''}
+    </ol>
+    <p class="slip-keep">Keep this private until you’ve signed in. After that the temporary password is useless, so you can throw this away.</p>
+  </div>`;
+}
+/** Prints just `html`: it goes in a body-level element that print CSS shows on its own, and is taken out afterwards. */
+function printSlip(html) {
+  document.getElementById('printslip')?.remove();
+  const el = document.createElement('div');
+  el.id = 'printslip'; el.innerHTML = html;
+  document.body.appendChild(el);
+  document.body.classList.add('printing');
+  const done = () => { window.removeEventListener('afterprint', done); setTimeout(() => { document.body.classList.remove('printing'); el.remove(); }, 500); };
+  window.addEventListener('afterprint', done);
+  window.print();
+}
 const hms = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
 const ago = (t) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; };
 const cap1 = (t) => { t = String(t).replace(/\b(sms|totp|sso|ai|csv|url|utc|ok)\b/gi, (m) => m.toUpperCase()); return t.charAt(0).toUpperCase() + t.slice(1); };
@@ -65,7 +104,7 @@ export async function viewAdmin(_q, mode = 'portal') {
       if (!/^\d{6}$/.test(code)) return gate('Enter the 6-digit code shown in your authenticator app.');
       const b = $('#g button'); b.disabled = true; b.textContent = 'Verifying…';
       try {
-        const r = await api('POST', '/api/auth/elevate', { code });
+        const r = await api('POST', '/api/auth/elevate', { code, clientTime: Date.now() });
         elevatedUntil = Date.now() + r.minutes * 60e3;
         render();
       } catch (e) {
@@ -121,7 +160,7 @@ export async function viewAdmin(_q, mode = 'portal') {
   }
 
   // ---------- tabs ----------
-  function usersTab({ users }) {
+  function usersTab({ users, starters = [] }) {
     const rows = users.map((u) => {
       const o = [];
       const canEdit = u.role !== 'owner' || owner;
@@ -131,6 +170,7 @@ export async function viewAdmin(_q, mode = 'portal') {
         if (owner && u.role !== 'owner') o.push(['role', 'Change role…']);
         if (u.quotas.nextcloudGb != null) o.push(['quota', 'Set storage quotas…']);
         if (u.credits.limit != null) o.push(['credits', 'Set AI credit limit…']);
+        o.push(u.messagesOn ? ['messages-off', 'Turn off Messages'] : ['messages-on', 'Turn on Messages']);
         o.push(['reset-totp', 'Reset TOTP…'], ['forget-devices', 'Forget trusted devices']);
         if (u.online) o.push(['end-sessions', 'End all sessions…']);
         if (u.role !== 'owner' && u.username !== me.username) o.push(['delete', 'Delete user…']);
@@ -141,21 +181,30 @@ export async function viewAdmin(_q, mode = 'portal') {
         <td>${v(u.name)}<br><span class="v sub">${esc(u.email)}</span></td><td class="nowrap">${ROLE[u.role]}</td><td class="nowrap">${st}</td>
         <td class="num">${storage(u.quotas.nextcloudGb)}</td><td class="num">${storage(u.quotas.immichGb)}</td>
         <td class="num">${u.credits.limit == null ? `${u.credits.used.toLocaleString()} / unlimited` : `${u.credits.used.toLocaleString()} / ${u.credits.limit.toLocaleString()}`}</td>
-        <td class="num">${u.devices}</td><td class="nowrap">${u.lastLoginAt ? utc(u.lastLoginAt) : 'Never'}</td>
+        <td class="num">${u.devices}</td><td class="nowrap">${u.messagesOn ? 'On' : '<span class="st-mute">Off</span>'}</td><td class="nowrap">${u.lastLoginAt ? utc(u.lastLoginAt) : 'Never'}</td>
         <td>${o.length ? `<select data-uact="${u.id}" data-uname="${esc(u.username)}" aria-label="Actions for ${esc(u.username)}"><option value="">Select action…</option>${o.map(([val, l]) => `<option value="${val}">${l}</option>`).join('')}</select>` : '<span class="st-mute">Owner only</span>'}</td></tr>`;
     }).join('');
-    return `<div class="adm-bar"><label for="uq">Search</label><input id="uq" size="32" value="${esc(USER_Q)}" placeholder="Username, name or email"><span id="ucount" class="st-mute"></span><span class="sp"></span><button type="button" data-tab="codes">Generate sign-up code…</button></div>
-      <table class="tbl" id="ut"><thead><tr><th>Username</th><th>Name / email</th><th>Role</th><th>Status</th><th class="num">Nextcloud quota</th><th class="num">Immich quota</th><th class="num">AI credits</th><th class="num">Devices</th><th>Last sign-in (UTC)</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
-      <p class="small">Accounts lock after too many failed sign-in attempts in a row. Passwords app data is end-to-end encrypted per user and is not visible to administrators.</p>`;
+    const ns = NEWSTARTER && starters.find((s) => s.id === NEWSTARTER.id && !s.expired);
+    const waiting = starters.map((s) => `<tr class="${s.expired ? 'dim' : ''}"><td class="nowrap">${v(s.username)}</td><td class="nowrap">${ROLE[s.role]}</td><td>${v(s.createdBy)}</td><td class="nowrap">${utc(s.createdAt)}</td>
+        <td class="nowrap">${s.expired ? 'Expired' : utc(s.expiresAt)}</td>
+        <td>${s.expired ? '<span class="st-mute">Temporary password expired</span>' : s.locked ? '<span class="st-bad">Too many wrong passwords: cancel it and make a new one</span>' : s.started ? '<span class="st-warn">Finishing setup</span>' : '<span class="st-mute">Not signed in yet</span>'}</td>
+        <td><button type="button" class="danger" data-act="dropstarter" data-id="${s.id}" data-u="${esc(s.username)}">${s.expired ? 'Remove' : 'Cancel…'}</button></td></tr>`).join('');
+    return `<div class="adm-bar"><label for="uq">Search</label><input id="uq" size="32" value="${esc(USER_Q)}" placeholder="Username, name or email"><span id="ucount" class="st-mute"></span><span class="sp"></span><button type="button" data-act="newstarter">New account…</button><button type="button" data-tab="codes">Generate sign-up code…</button></div>
+      ${ns ? `<div class="newcode">New account <code>${esc(ns.username)}</code> &nbsp; Temporary password <code>${esc(NEWSTARTER.password)}</code> <button type="button" data-act="copycode" data-code="${esc(NEWSTARTER.password)}">Copy</button>${IN_APP ? '' : ' <button type="button" data-act="printstarter">Print signup info</button>'}
+        <span class="st-mute">Shown only now. Give both to the person: they sign in with them, then add their details, their own password and an authenticator. Works until ${utc(ns.expiresAt)} UTC.</span></div>` : ''}
+      <table class="tbl" id="ut"><thead><tr><th>Username</th><th>Name / email</th><th>Role</th><th>Status</th><th class="num">Nextcloud quota</th><th class="num">Immich quota</th><th class="num">AI credits</th><th class="num">Devices</th><th>Messages</th><th>Last sign-in (UTC)</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
+      ${starters.length ? `<h3 class="adm-sub">New accounts waiting for their first sign-in</h3>
+      <table class="tbl"><thead><tr><th>Username</th><th>Role</th><th>Made by</th><th>Made (UTC)</th><th>Temporary password works until (UTC)</th><th>Status</th><th>Actions</th></tr></thead><tbody>${waiting}</tbody></table>` : ''}
+      <p class="small">Accounts lock after too many failed sign-in attempts in a row. Passwords app data is end-to-end encrypted per user and is not visible to administrators. Neither are Messages: the admin console only shows whether someone has Messages turned on.</p>`;
   }
 
   function pendingTab({ signups }) {
     const help = '<p class="small">Requests appear here as soon as someone enters a valid sign-up code. They can fill in their details while waiting. The account is created only after approval and authenticator setup.</p>';
     if (!signups.length) return `<div class="empty">No pending sign-ups.</div>${help}`;
     return `<table class="tbl"><thead><tr><th>Requested (UTC)</th><th>Sign-up code</th><th>Full name</th><th>Email</th><th>Mobile</th><th>Username</th><th>Device</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-      ${signups.map((p) => { const d = p.details; return `<tr><td class="nowrap">${utc(p.createdAt)}</td><td class="nowrap"><code>${esc(p.code)}</code></td>
+      ${signups.map((p) => { const d = p.details; return `<tr><td class="nowrap">${utc(p.createdAt)}</td><td class="nowrap">${p.starter ? '<span class="st-mute">New account</span>' : `<code>${esc(p.code)}</code>`}</td>
         ${d ? `<td>${v(d.name)}</td><td>${v(d.email)}</td><td class="nowrap">${v(d.phone)}</td><td>${v(d.username)}</td>` : '<td colspan="4" class="st-mute">Details not yet submitted</td>'}
-        <td>${v(p.device)}</td><td>${p.denied ? '<span class="st-bad">Denied</span>' : p.approved ? '<span class="st-ok">Approved</span> &ndash; awaiting authenticator setup' : '<span class="st-warn">Awaiting approval</span>'}</td>
+        <td>${v(p.device)}</td><td>${p.denied ? '<span class="st-bad">Denied</span>' : p.starter ? '<span class="st-ok">Started by an admin</span> &ndash; finishing setup' : p.approved ? '<span class="st-ok">Approved</span> &ndash; awaiting authenticator setup' : '<span class="st-warn">Awaiting approval</span>'}</td>
         <td class="nowrap">${!p.approved && !p.denied ? `<button type="button" data-act="approve" data-id="${esc(p.id)}">Approve</button> <button type="button" class="danger" data-act="deny" data-id="${esc(p.id)}">Deny…</button>` : `<button type="button" data-act="drop-signup" data-id="${esc(p.id)}">Remove</button>`}</td></tr>`; }).join('')}</tbody></table>${help}`;
   }
 
@@ -169,14 +218,15 @@ export async function viewAdmin(_q, mode = 'portal') {
       ${invites.map((i) => `<tr class="${i.status === 'active' || i.status === 'in_use' ? '' : 'dim'}"><td><code>${esc(i.code)}</code></td><td>${v(i.createdBy)}</td><td class="nowrap">${utc(i.createdAt)}</td><td class="num">${i.status === 'active' ? `<span data-exp="${i.expiresAt}">${mmss(i.expiresAt - Date.now())}</span>` : '&ndash;'}</td><td><span class="${cls[i.status]}">${label[i.status]}</span></td><td>${i.status === 'active' ? `<button type="button" class="danger" data-act="revoke" data-code="${esc(i.code)}">Revoke…</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No sign-up codes yet.</div>'}`;
   }
 
-  function appsTab({ apps, issuer }) {
+  function appsTab({ apps, issuer, missingBuiltins = [] }) {
     const prot = { full: 'Every request', web: 'Web UI only', off: 'Off' };
     return `<table class="tbl"><thead><tr><th>Name</th><th>Description</th><th>Type</th><th>Address</th><th>Gateway check</th><th>Visible to</th><th>Single sign-on</th><th>Actions</th></tr></thead><tbody>
       ${apps.map((a) => `<tr><td>${v(a.name)}</td><td>${v(a.description || '')}</td><td class="nowrap">${a.kind === 'builtin' ? 'Built in' : 'Link'}</td><td>${a.url ? `<code>${esc(a.url)}</code>` : '&ndash;'}${owner && a.upstream ? `<br><span class="sub">&rarr; <code>${esc(a.upstream)}</code></span>` : ''}</td>
-        <td class="nowrap">${a.kind === 'builtin' || !a.upstream ? '&ndash;' : prot[a.protect]}</td><td class="nowrap">${a.adminOnly ? 'Administrators' : 'All users'}</td>
+        <td class="nowrap">${a.kind === 'builtin' || !a.upstream ? '&ndash;' : prot[a.protect]}${owner && a.gatewayModes?.length > 1 ? ` <button type="button" data-act="gateway" data-id="${esc(a.id)}" data-cur="${esc(a.protect)}" data-modes="${esc(a.gatewayModes.join(','))}">Change…</button>` : ''}</td><td class="nowrap">${a.adminOnly ? 'Administrators' : 'All users'}</td>
         <td>${a.sso ? (owner ? `<details><summary>Show details</summary><table class="form"><tr><td>Issuer</td><td><code>${esc(issuer)}</code></td></tr><tr><td>Client ID</td><td><code>${esc(a.sso.clientId)}</code></td></tr><tr><td>Client secret</td><td><code>${esc(a.sso.clientSecret)}</code></td></tr><tr><td>Redirect URIs</td><td>${a.sso.redirectUris.map((u) => `<code>${esc(u)}</code>`).join('<br>')}</td></tr></table></details>` : 'Set up') : '&ndash;'}</td>
         <td>${a.id === 'admin' ? '' : `<button type="button" class="danger" data-act="delapp" data-id="${esc(a.id)}">Remove…</button>`}</td></tr>`).join('')}
       </tbody></table>
+      ${missingBuiltins.length ? `<p class="small">Removed built-in apps: ${missingBuiltins.map((b) => `${v(b.name)} <button type="button" data-act="restoreapp" data-id="${esc(b.id)}">Put back</button>`).join(' &nbsp; ')}${missingBuiltins.some((b) => b.id === 'messages') ? ' &nbsp;(Messages is off for everyone while it’s removed.)' : ''}</p>` : ''}
       <fieldset><legend>Add application</legend>
         <form id="af" novalidate><table class="form">
           <tr><td><label for="af-name">Name</label></td><td><input id="af-name" size="28"></td></tr>
@@ -338,6 +388,8 @@ export async function viewAdmin(_q, mode = 'portal') {
         case 'refresh': break;
         case 'viewmail': { const m = (newsPage.outbox || []).find((x) => x.id === d.id); if (m) openMail(m); return; }
         case 'unlock': case 'confirm': case 'forget-devices': busyEl(); await api('POST', `/api/admin/users/${d.id}/${name}`, {}); break;
+        case 'messages-on': case 'messages-off':
+          busyEl(); await api('PATCH', `/api/admin/users/${d.id}`, { messagesOn: name === 'messages-on' }); break;
         case 'role': {
           const r = await ask({ title: 'Change role', msgHTML: `Choose a new role for ${vu}.`, input: 'user', options: [{ value: 'admin', label: 'Administrator' }, { value: 'user', label: 'User' }], ok: 'Save' });
           if (r == null) return; busyEl(); await api('PATCH', `/api/admin/users/${d.id}`, { role: r }); break;
@@ -371,12 +423,40 @@ export async function viewAdmin(_q, mode = 'portal') {
           busyEl(); await api('POST', `/api/admin/signups/${d.id}/deny`, {}); break;
         case 'drop-signup': busyEl(); await api('DELETE', `/api/admin/signups/${d.id}`); break;
         case 'gencode': busyEl(); NEWCODE = (await api('POST', '/api/admin/invites', {})).code; break;
+        case 'newstarter': {
+          const username = await ask({ title: 'New account', msgHTML: 'Choose their username. You’ll get a temporary password to give them with it. When they sign in, they add their own details, choose their own password and set up an authenticator.', input: '', ok: owner ? 'Next' : 'Create account' });
+          if (username == null || !username.trim()) return;
+          let role = 'user';
+          if (owner) {
+            role = await ask({ title: 'New account', msgHTML: `Role for <b>${esc(username.trim().toLowerCase())}</b>`, input: 'user', options: [{ value: 'user', label: 'User' }, { value: 'admin', label: 'Administrator' }], ok: 'Create account' });
+            if (role == null) return;
+          }
+          busyEl();
+          const r = await api('POST', '/api/admin/starters', { username: username.trim(), role });
+          NEWSTARTER = { id: r.starter.id, username: r.starter.username, expiresAt: r.starter.expiresAt, password: r.password, signInUrl: r.signInUrl, confirmEmail: r.confirmEmail };
+          break;
+        }
+        case 'dropstarter':
+          if (!(await ask({ title: 'Cancel new account', msgHTML: `Cancel the account for <b>${vu}</b>? Its temporary password stops working, and if they’ve started filling it in, that stops too.`, ok: 'Cancel account', cancel: 'Keep it', danger: true }))) return;
+          busyEl(); await api('DELETE', `/api/admin/starters/${encodeURIComponent(d.id)}`); break;
         case 'copycode': { const ok = await copyText(d.code); el.textContent = ok ? 'Copied' : 'Copy failed'; return; }
+        case 'printstarter': {
+          if (NEWSTARTER) printSlip(starterSlip(NEWSTARTER));
+          return;
+        }
         case 'revoke':
           if (!(await ask({ title: 'Revoke sign-up code', msgHTML: `Revoke <code>${esc(d.code)}</code>? It stops working immediately.`, ok: 'Revoke', danger: true }))) return;
           busyEl(); await api('POST', `/api/admin/invites/${encodeURIComponent(d.code)}/revoke`, {}); break;
+        case 'gateway': {
+          const labels = { full: 'Every request', web: 'Web UI only (paths its apps use are let through)', off: 'Off (the app’s own sign-in only)' };
+          const r = await ask({ title: 'Gateway check', msgHTML: 'Which requests Caddy checks with the portal first. Afterwards, copy the new Caddyfile from <b>Settings</b> and reload Caddy.', input: d.cur, options: d.modes.split(',').map((m) => ({ value: m, label: labels[m] })), ok: 'Save' });
+          if (r == null || r === d.cur) return;
+          busyEl(); await api('PATCH', `/api/admin/apps/${encodeURIComponent(d.id)}`, { protect: r }); break;
+        }
+        case 'restoreapp':
+          busyEl(); await api('POST', `/api/admin/apps/builtin/${encodeURIComponent(d.id)}`); break;
         case 'delapp':
-          if (!(await ask({ title: 'Remove application', msg: 'Remove this app from every user’s launcher? Its single sign-on client stops working.', ok: 'Remove', danger: true }))) return;
+          if (!(await ask({ title: 'Remove application', msg: d.id === 'messages' ? 'Remove Messages from every user’s launcher? This turns messaging off for everyone until you put it back. Conversations are kept.' : 'Remove this app from every user’s launcher? Its single sign-on client stops working.', ok: 'Remove', danger: true }))) return;
           busyEl(); await api('DELETE', `/api/admin/apps/${encodeURIComponent(d.id)}`); break;
         case 'kill': {
           const own = d.self === 'true';

@@ -74,7 +74,7 @@ test('sign in: password, text code, TOTP; trusted device skips the text next tim
   assert.deepEqual((await c.put('/api/me/prefs', { h24: true })).json.prefs, { h24: true, motion: false, newTab: true });
   assert.deepEqual((await c.put('/api/me/prefs', { h24: true, newTab: false })).json.prefs, { h24: true, motion: false, newTab: false });
   assert.equal((await c.get('/api/me')).json.user.prefs.newTab, false);
-  assert.deepEqual(me.json.apps.map((a) => a.id).sort(), ['admin', 'immich', 'jellyfin', 'news', 'nextcloud', 'nextcloud-calendar', 'nextcloud-contacts', 'nextcloud-passwords', 'nextcloud-tasks'].sort());
+  assert.deepEqual(me.json.apps.map((a) => a.id).sort(), ['admin', 'immich', 'jellyfin', 'messages', 'news', 'nextcloud', 'nextcloud-calendar', 'nextcloud-contacts', 'nextcloud-passwords', 'nextcloud-tasks'].sort());
   // second sign-in on the same device: no text code
   await c.post('/api/auth/logout', {});
   assert.equal((await c.get('/api/me')).status, 401);
@@ -112,6 +112,36 @@ test('admin console needs a fresh TOTP', async () => {
 });
 
 let jordanSecret;
+test('the owner can change an app’s gateway check, and the Caddyfile follows', async () => {
+  const site = (host) => (cf) => cf.split(/\n(?=\S)/).find((b) => b.startsWith(`${host} {`));
+  const jellyfinBlock = site('jellyfin.example.com');
+  const photosBlock = site('photos.example.com');
+  let list = (await admin.get('/api/admin/apps')).json.apps;
+  const jf = list.find((a) => a.id === 'jellyfin');
+  assert.equal(jf.protect, 'off', 'Jellyfin has no gateway check by default: its phone apps load the web client');
+  assert.deepEqual(jf.gatewayModes, ['full', 'web', 'off']);
+  let cf = (await admin.get('/api/admin/caddyfile')).text;
+  assert.doesNotMatch(jellyfinBlock(cf), /forward_auth/);
+  assert.match(photosBlock(cf), /forward_auth/);
+
+  assert.equal((await admin.patch('/api/admin/apps/immich', { protect: 'off' })).status, 200);
+  assert.equal((await admin.patch('/api/admin/apps/jellyfin', { protect: 'web' })).status, 200);
+  cf = (await admin.get('/api/admin/caddyfile')).text;
+  assert.doesNotMatch(photosBlock(cf), /forward_auth/);
+  assert.match(jellyfinBlock(cf), /@web path \/ \/web \/web\/\*/);
+  list = (await admin.get('/api/admin/apps')).json.apps;
+  assert.equal(list.find((a) => a.id === 'immich').protect, 'off');
+
+  assert.equal((await admin.patch('/api/admin/apps/immich', { protect: 'sometimes' })).status, 400);
+  assert.equal((await admin.patch('/api/admin/apps/admin', { protect: 'off' })).status, 404, 'built-in pages have no gateway');
+  assert.equal((await admin.patch('/api/admin/apps/nextcloud-calendar', { protect: 'off' })).status, 404, 'extra tiles share the main app’s site');
+  const audit = (await admin.get('/api/admin/audit')).json.entries.find((e) => e.event === 'app.gateway_changed');
+  assert.ok(audit, 'logged');
+  // put things back for the tests below
+  await admin.patch('/api/admin/apps/immich', { protect: 'web' });
+  await admin.patch('/api/admin/apps/jellyfin', { protect: 'off' });
+});
+
 test('invite, sign-up with approval, authenticator, email confirmation', async () => {
   const { code } = (await admin.post('/api/admin/invites', {})).json;
   const u = client(P.base);
@@ -216,6 +246,8 @@ test('single sign-on: an app gets an ID token for the signed-in user', async () 
   assert.equal(tok.status, 200, tok.text);
   const claims = JSON.parse(Buffer.from(tok.json.id_token.split('.')[1], 'base64url'));
   assert.equal(claims.sub, 'jordan');
+  assert.equal(claims.preferred_username, 'jordan', 'Nextcloud reads the username from the ID token');
+  assert.equal(claims.name, 'Jordan Lee');
   assert.equal(claims.email, 'jordan@example.com');
   assert.equal(claims.quota, '20 GB');
   assert.deepEqual(claims.groups, ['users']);

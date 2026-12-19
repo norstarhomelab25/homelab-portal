@@ -17,6 +17,7 @@ export function meRoutes(ctx) {
       session: { method: req.session.method, startedAt: req.session.created_at, elevated: sessions.isElevated(req.session), trustedDevice: trusted },
       apps: apps.visibleTo(req.user).map((a) => ({ id: a.id, name: a.name, description: a.description, icon: a.icon, kind: a.kind, url: a.url, adminOnly: !a.roles.includes('user') })),
       site: { name: settings.site().name },
+      messages: apps.byId('messages')?.roles.includes(req.user.role) ? { on: !!req.user.messages_on, unread: ctx.messages.unread(req.user.id) } : null,
       security: { idleMinutes: settings.security().idleMinutes },
     });
   });

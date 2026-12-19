@@ -112,12 +112,55 @@ export function createOidc(ctx) {
       return grant;
     },
     async renderError(c, out) {
+      const help = out.error === 'invalid_redirect_uri' ? redirectHelp(c) : '';
       c.type = 'html';
-      c.body = `<!doctype html><meta charset="utf-8"><title>Sign-in error</title><body style="font:15px system-ui;padding:40px;max-width:560px;margin:auto">
-        <h1 style="font-size:20px">Single sign-on didn’t work</h1><p>${esc(out.error_description || out.error)}</p><p><a href="${esc(site.portalUrl)}/launch">Back to ${esc(site.name)}</a></p>`;
+      c.body = `<!doctype html><meta charset="utf-8"><title>Sign-in error</title><body style="font:15px system-ui;padding:40px;max-width:560px;margin:auto;overflow-wrap:anywhere">
+        <h1 style="font-size:20px">Single sign-on didn’t work</h1><p>${esc(out.error_description || out.error)}</p>${help}<p><a href="${esc(site.portalUrl)}/launch">Back to ${esc(site.name)}</a></p>`;
     },
   });
   provider.proxy = true;
+
+  /**
+   * "redirect_uri did not match" is almost always an app setting: the wrong app's client ID, an http:// address
+   * from an app that sits behind Caddy on plain http, or a renamed provider. Work out which, log it, and show
+   * the details to a signed-in admin (redirect addresses aren't secret, but other visitors don't need them).
+   */
+  function redirectHelp(c) {
+    const p = c.oidc?.params ?? c.query ?? {};
+    const sent = typeof p.redirect_uri === 'string' ? p.redirect_uri : '';
+    const clientId = c.oidc?.client?.clientId ?? (typeof p.client_id === 'string' ? p.client_id : '');
+    const app = clientId ? apps.byClientId(clientId) : null;
+    const registered = app?.redirectUris ?? [];
+    let url = null;
+    try { url = new URL(sent); } catch { /* not an address at all */ }
+    const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
+    const owner = url && apps.all().find((a) => (a.redirectUris ?? []).some((u) => hostOf(u) === url.host));
+
+    const hints = [];
+    if (!app) hints.push('No app in the portal has this client ID. Copy the client ID and secret again from Admin console → Apps → Show details.');
+    else if (owner && owner.id !== app.id) {
+      const [a, o] = [esc(app.name), esc(owner.name)];
+      hints.push(`This is ${a}’s client ID, but the address belongs to ${o}. Give ${o} its own client ID and secret (Admin console → Apps → ${o} → Show details).`);
+    }
+    if (url?.protocol === 'http:') hints.push('The address starts with http://, because the app is reached over plain http behind Caddy. Tell the app it’s on https: in Jellyfin’s SSO plugin that’s Scheme Override → https.');
+    const target = owner ?? app;
+    if (url && target?.id === 'jellyfin' && !(target.redirectUris ?? []).some((u) => new URL(u).pathname === url.pathname)) {
+      hints.push('The end of the address is different. In Jellyfin’s SSO plugin the provider name must be exactly <code>portal</code>, all lowercase.');
+    }
+    if (!hints.length) hints.push('Compare the address the app sent with the registered ones and fix the app’s setting so they match exactly.');
+
+    ctx.log?.warn?.(`SSO: redirect_uri mismatch for ${app ? app.name : 'an unknown app'}, client ${JSON.stringify(clientId)}: sent ${JSON.stringify(sent)}; registered ${JSON.stringify(registered)}`);
+
+    const r = sessions.resolve(parseCookies(c.get('cookie'))[COOKIES.session]);
+    if (!r.session || !['owner', 'admin'].includes(r.user.role)) {
+      return '<p>The portal’s owner can see the details in the portal’s log, or by trying the same sign-in while signed in to the portal as an admin.</p>';
+    }
+    const code = (s) => `<code style="background:#f2f2f2;padding:1px 4px;border-radius:4px">${esc(s)}</code>`;
+    return `<p>The app asked to come back to:<br>${code(sent || '(nothing)')}</p>
+      <p>${app ? `That client ID (${code(clientId)}) is <b>${esc(app.name)}</b>, registered for:` : `Client ID ${code(clientId || '(none)')} isn’t one of the portal’s apps.`}</p>
+      ${registered.length ? `<ul>${registered.map((u) => `<li>${code(u)}</li>`).join('')}</ul>` : ''}
+      <p><b>Likely fix:</b> ${hints.join(' ')}</p>`;
+  }
 
   /** /oidc-interaction/:uid: finish an app's sign-in with the current portal session, or send them to sign in first. */
   async function interaction(req, res, next) {

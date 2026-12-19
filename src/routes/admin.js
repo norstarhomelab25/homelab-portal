@@ -3,9 +3,14 @@ import { Router } from 'express';
 import { fail, clientIp, deviceLabel, str } from '../http.js';
 import { inviteCode, shortId } from '../security/crypto.js';
 import { newTotpSecret, otpauthUri } from '../security/totp.js';
-import { ALL, ADMINS, PRESETS, caddyfile } from '../services/apps.js';
-import { EMAIL_RE } from './signup.js';
+import { ALL, ADMINS, PRESETS, BUILTINS, caddyfile, gatewayModes } from '../services/apps.js';
+import { EMAIL_RE, USERNAME_RE } from './signup.js';
+import { hashPassword, passwordProblem } from '../security/passwords.js';
+import { temporaryPassword } from '../services/starters.js';
 import { smsConfig, mailConfig, MASK } from '../services/validate.js';
+
+// Built-in apps that can be removed and put back from the Applications tab.
+const RESTORABLE = ['messages', 'news'];
 
 export function adminRoutes(ctx) {
   const { db, settings, users, sessions, apps, news, messaging, audit, guards, config } = ctx;
@@ -46,8 +51,36 @@ export function adminRoutes(ctx) {
       users: users.all().map((u) => ({
         ...users.publicView(u), phone: u.phone, online: live.has(u.id), failedAttempts: u.failed_attempts, locked: users.isLocked(u),
         lastLoginAt: u.last_login_at, createdAt: u.created_at, devices: db.get('SELECT COUNT(*) n FROM devices WHERE user_id = ?', u.id).n,
+        messagesOn: !!u.messages_on,
       })),
+      starters: ctx.starters.all().map((s) => ({ ...ctx.starters.publicView(s), locked: s.failed_attempts >= settings.security().maxFailedAttempts })),
     });
+  });
+
+  // ---- accounts started by an admin: a username and a temporary password; the person fills in the rest ----
+  r.post('/starters', async (req, res) => {
+    const username = str(req.body.username, 40).toLowerCase();
+    if (!USERNAME_RE.test(username)) fail(400, 'invalid', 'Usernames are 3–24 characters: letters, numbers, dots, dashes or underscores.', { field: 'username' });
+    const pending = db.all('SELECT details FROM signups WHERE details IS NOT NULL').some((x) => JSON.parse(x.details).username === username);
+    if (users.byUsername(username) || ctx.starters.active(username) || pending) fail(409, 'taken', 'That username is taken.', { field: 'username' });
+    const role = req.body.role === 'admin' ? 'admin' : 'user';
+    if (role === 'admin' && req.user.role !== 'owner') fail(403, 'owner_only', 'Only the owner can make administrator accounts.');
+    const days = Math.min(30, Math.max(1, Math.round(Number(req.body.days) || 7)));
+    const given = typeof req.body.password === 'string' && req.body.password !== '';
+    const password = given ? req.body.password : temporaryPassword();
+    const bad = given && passwordProblem(password);
+    if (bad) fail(400, 'invalid', bad, { field: 'password' });
+    const s = ctx.starters.add({ username, passwordHash: await hashPassword(password), role, createdBy: req.user.username, days });
+    act(req, 'starter.created', { username, role, days });
+    // The temporary password is shown this once; only its hash is kept. The rest is for the printed slip.
+    res.json({ starter: ctx.starters.publicView(s), password, signInUrl: settings.site().portalUrl, confirmEmail: messaging.mailEnabled() });
+  });
+  r.delete('/starters/:id', (req, res) => {
+    const s = ctx.starters.byId(Number(req.params.id));
+    if (!s) fail(404, 'not_found', 'No such account.');
+    ctx.starters.remove(s.id);
+    act(req, 'starter.removed', { username: s.username });
+    res.json({ ok: true });
   });
   r.post('/users/:id/unlock', (req, res) => { const u = target(req); users.unlock(u.id); users.clearFailures(u.id); act(req, 'account.unlocked', { username: u.username }); res.json({ ok: true }); });
   r.post('/users/:id/confirm', (req, res) => { const u = target(req); users.update(u.id, { status: 'active', email_token: null }); act(req, 'email.confirmed_by_admin', { username: u.username }); res.json({ ok: true }); });
@@ -75,6 +108,8 @@ export function adminRoutes(ctx) {
       if (req.body[k] !== undefined) { const n = Number(req.body[k]); if (!(n > 0 && n <= 100000)) fail(400, 'invalid', 'Enter a number of gigabytes greater than 0.'); f[col] = n; }
     }
     if (req.body.creditLimit !== undefined) { const n = Number(req.body.creditLimit); if (!(Number.isInteger(n) && n >= 0)) fail(400, 'invalid', 'Enter a whole number of credits.'); f.credit_limit = n; }
+    // Messages on or off for someone. Admins can't read anyone's messages; this only decides who can be messaged.
+    if (req.body.messagesOn !== undefined) f.messages_on = req.body.messagesOn ? 1 : 0;
     users.update(u.id, f);
     act(req, 'user.updated', { username: u.username, ...req.body });
     res.json({ ok: true });
@@ -92,7 +127,7 @@ export function adminRoutes(ctx) {
   r.get('/signups', (req, res) => {
     res.json({ signups: db.all('SELECT * FROM signups ORDER BY created_at DESC').map((s) => {
       const d = s.details ? JSON.parse(s.details) : null;
-      return { id: s.public_id, code: s.code, createdAt: s.created_at, approved: !!s.approved_at, denied: !!s.denied_at, details: d, device: deviceLabel(s.user_agent || '') };
+      return { id: s.public_id, code: s.starter_id ? null : s.code, starter: !!s.starter_id, createdAt: s.created_at, approved: !!s.approved_at, denied: !!s.denied_at, details: d, device: deviceLabel(s.user_agent || '') };
     }) });
   });
   const signup = (req) => { const s = db.get('SELECT * FROM signups WHERE public_id = ?', req.params.id); if (!s) fail(404, 'not_found', 'No such sign-up.'); return s; };
@@ -122,9 +157,17 @@ export function adminRoutes(ctx) {
     const owner = req.user.role === 'owner';
     res.json({ apps: apps.all().map((a) => ({
       id: a.id, name: a.name, description: a.description, kind: a.kind, url: a.url, upstream: owner ? a.upstream : undefined, protect: a.protect,
+      gatewayModes: a.kind === 'link' && a.upstream ? gatewayModes(a) : [],
       preset: a.preset, icon: a.icon, adminOnly: !a.roles.includes('user'),
       sso: a.oidc_client_id ? { clientId: a.oidc_client_id, redirectUris: a.redirectUris, clientSecret: owner ? apps.clientSecret(a) : undefined } : null,
-    })), issuer: `${settings.site().portalUrl}/oidc` });
+    })), issuer: `${settings.site().portalUrl}/oidc`, missingBuiltins: RESTORABLE.filter((k) => !apps.byId(k)).map((k) => ({ id: k, name: BUILTINS[k].name })) });
+  });
+  // Built-in apps an admin removed can be put back. Removing Messages turns messaging off; restoring turns it back on.
+  r.post('/apps/builtin/:id', (req, res) => {
+    if (!RESTORABLE.includes(req.params.id)) fail(404, 'not_found', 'No such built-in app.');
+    apps.addBuiltin(req.params.id);
+    act(req, 'app.restored', { id: req.params.id });
+    res.json({ ok: true });
   });
   r.post('/apps', (req, res) => {
     const name = str(req.body.name, 60);
@@ -140,6 +183,16 @@ export function adminRoutes(ctx) {
       protect: ['full', 'web', 'off'].includes(req.body.protect) ? req.body.protect : 'full', roles: req.body.adminOnly ? ADMINS : ALL, sort: 500 });
     act(req, 'app.added', { id: a.id });
     res.json({ app: { id: a.id } });
+  });
+  // The gateway mode only changes the generated Caddyfile: Caddy decides which requests it checks.
+  r.patch('/apps/:id', guards.requireOwner, (req, res) => {
+    const a = apps.byId(req.params.id);
+    if (!a || a.kind !== 'link' || !a.upstream) fail(404, 'not_found', 'No such application behind the gateway.');
+    const protect = String(req.body.protect || '');
+    if (!gatewayModes(a).includes(protect)) fail(400, 'invalid', 'Choose one of the gateway options.');
+    apps.setProtect(a.id, protect);
+    act(req, 'app.gateway_changed', { id: a.id, from: a.protect, to: protect });
+    res.json({ ok: true });
   });
   r.delete('/apps/:id', (req, res) => { if (['admin'].includes(req.params.id)) fail(400, 'invalid', 'The admin console can’t be removed.'); apps.remove(req.params.id); act(req, 'app.removed', { id: req.params.id }); res.json({ ok: true }); });
 

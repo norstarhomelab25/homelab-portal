@@ -55,6 +55,45 @@ export function verifyTotp(secret, code, { lastStep = 0, now = Date.now() } = {}
   return null;
 }
 
+/**
+ * Whether a refused code is one that was already used: it matches a recent step (up to two minutes back, or
+ * the next one) at or before the last step used. Typing the same code twice is easy (signing in, then opening
+ * the admin console while it's still on screen), so these don't count as failed attempts. Saying a code was
+ * already used gives nothing away: only someone who already had that right code can get this answer, and an
+ * old code says nothing about the next one.
+ */
+export function usedTotp(secret, code, { lastStep = 0, now = Date.now() } = {}) {
+  if (!lastStep || !/^\d{6}$/.test(String(code))) return false;
+  const c = currentStep(now);
+  let used = false;
+  for (let step = c - 4; step <= c + 1; step++) {
+    if (step <= lastStep && crypto.timingSafeEqual(Buffer.from(totpAt(secret, step)), Buffer.from(String(code)))) used = true;
+  }
+  return used;
+}
+
+/**
+ * When a code fails, says whether a clock problem means no code could work right now. It never looks at the
+ * code itself, so it can't help anyone guess one: `clientTime` is the browser's own clock, and the server's
+ * time is public anyway (every response's Date header).
+ *   { kind: 'skew', seconds }  the browser's clock minus the server's, when they differ by over a minute
+ *   { kind: 'back', seconds }  the server's clock went back since the last code was used; codes are refused until it catches up
+ */
+export function clockProblem({ clientTime, lastStep = 0, now = Date.now() } = {}) {
+  const skew = Number.isFinite(clientTime) && clientTime > 0 ? clientTime - now : 0;
+  if (Math.abs(skew) > 60e3) return { kind: 'skew', seconds: Math.round(skew / 1000) };
+  const c = currentStep(now);
+  if (lastStep > c + 1) return { kind: 'back', seconds: (lastStep - c) * 30 };
+  return null;
+}
+
+/** "about 4 minutes", "about 5 hours", "about 2 days". */
+export function roughDuration(seconds) {
+  const s = Math.abs(seconds);
+  const [n, unit] = s < 5400 ? [Math.max(1, Math.round(s / 60)), 'minute'] : s < 172800 ? [Math.round(s / 3600), 'hour'] : [Math.round(s / 86400), 'day'];
+  return `about ${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
 export function otpauthUri({ secret, account, issuer }) {
   const label = encodeURIComponent(`${issuer}:${account}`);
   return `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;

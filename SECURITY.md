@@ -54,7 +54,7 @@ After a successful sign-in with a text code, "Remember this device" sets a separ
 
 ### Lockout
 
-Wrong passwords, text codes and authenticator codes (including the admin verification code) all count toward the same limit, 3 by default. When it's reached, the account locks and its sessions end. Two modes:
+Wrong passwords, text codes and authenticator codes (including the admin verification code) all count toward the same limit, 3 by default. An authenticator code that was **already used** is refused but doesn't count: it's a right code typed twice (easy to do when signing in and then opening the admin console), the person is told to wait for the next one, and the audit log records `login.code_reused`. Only a code that matches a step from the last two minutes, at or before the last step used, is treated this way, so the answer can only come back for a code someone already had, and it says nothing about the next code. The rate limit still applies to these requests. When it's reached, the account locks and its sessions end. Two modes:
 
 - **Admin unlock** (default, as originally specified): locked until an admin unlocks it.
 - **Cooldown:** unlocks after 15 minutes, doubling each time it happens again.
@@ -117,9 +117,14 @@ If `DEMO_HOST` is set, requests for that host name get one static page and nothi
 
 Authenticator seeds, SMS and SMTP credentials, OIDC client secrets and signing keys are encrypted with **AES-256-GCM**. The key comes from `SECRET_KEY` or `data/secret.key` (created with mode 600), never from the database.
 
+### Messages
+
+Message text is encrypted in the database with the same AES-256-GCM key, so a copy of the database alone doesn't reveal it, and no admin page or API returns it. This is **not end-to-end encryption**: the server decrypts messages to deliver them, so whoever runs the server and holds its key could read them. Both people have to turn Messages on before either can send.
+
 ### Sign-up codes and setup
 
 - **Sign-up codes:** 16 random letters (about 75 bits), valid for 10 minutes by default, claimed by the first person to enter one, and spent when the account is created. New accounts need admin approval, a TOTP setup, and (if email is configured) a confirmed email address before they can sign in.
+- **New accounts started by an admin:** the temporary password (16 random characters, about 79 bits) is stored only as a hash and shown once. It only opens the sign-up steps for that username, expires after 7 days by default, locks after the usual number of wrong attempts, and stops working when the account is finished or cancelled.
 - **Setup:** until setup is finished, every API except the setup wizard's is closed, and the wizard only works with the one-time setup code printed in the server log. When setup finishes, the setup API turns itself off.
 
 ## Operator checklist
@@ -141,6 +146,7 @@ Authenticator seeds, SMS and SMTP credentials, OIDC client secrets and signing k
 - **"web" protection lets native-app paths through.** Those requests are protected by each app's own login, not by the portal.
 - **App traffic counts as activity.** Requests through the gateway reset the idle timer, so an app that polls in the background (Nextcloud does) keeps the session active while it's open.
 - **Rate limits live in memory,** per portal process. That's fine for one home server, but they reset when the portal restarts.
+- **Messages aren't end-to-end encrypted.** See Messages above.
 - **Deleting a portal account doesn't delete the person's accounts inside apps.** Single sign-on stops working for them, but remove their app accounts too.
 - **The setup code travels over plain HTTP** if you run the wizard over the LAN port. Do setup on a network you trust.
 - **Quotas are passed to apps through SSO claims.** They take effect when the person next signs in to that app, and only if the app is set up to read them.

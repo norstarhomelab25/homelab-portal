@@ -5,7 +5,7 @@ import readline from 'node:readline/promises';
 import { loadConfig } from './config.js';
 import { createContext } from './app.js';
 import { newSetupCode } from './routes/setup.js';
-import { newTotpSecret, otpauthUri } from './security/totp.js';
+import { newTotpSecret, otpauthUri, currentStep } from './security/totp.js';
 import { hashPassword, passwordProblem } from './security/passwords.js';
 import { caddyfile } from './services/apps.js';
 
@@ -24,7 +24,10 @@ const commands = {
   },
   unlock() {
     const u = need(); users.unlock(u.id); users.clearFailures(u.id);
+    // a clock that went back leaves the last used code "in the future", and every code is refused until then
+    if (u.totp_last_step > currentStep() + 1) users.update(u.id, { totp_last_step: 0 });
     audit.log('account.unlocked', { username: u.username, via: 'cli' }); console.log(`Unlocked ${u.username}.`);
+    console.log(`Server time: ${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC. If that isn't the real time, authenticator codes won't work: fix the server's clock first.`);
   },
   'reset-totp'() {
     const u = need(); const secret = newTotpSecret();
