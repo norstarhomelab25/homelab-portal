@@ -1,9 +1,9 @@
 /* Homelab Portal theme.
    Font: M PLUS Rounded 1c, Copyright 2016 The Rounded M+ Project Authors, SIL Open Font License 1.1 (see /assets/fonts/OFL.txt). */
 
-@font-face{font-family:"M PLUS Rounded 1c";font-style:normal;font-weight:400;font-display:swap;src:url(/assets/fonts/m-plus-rounded-1c-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"M PLUS Rounded 1c";font-style:normal;font-weight:500;font-display:swap;src:url(/assets/fonts/m-plus-rounded-1c-latin-500-normal.woff2) format("woff2")}
-@font-face{font-family:"M PLUS Rounded 1c";font-style:normal;font-weight:700;font-display:swap;src:url(/assets/fonts/m-plus-rounded-1c-latin-700-normal.woff2) format("woff2")}
+@font-face{font-family:"M PLUS Rounded 1c";font-style:normal;font-weight:400;font-display:swap;src:url(../fonts/m-plus-rounded-1c-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"M PLUS Rounded 1c";font-style:normal;font-weight:500;font-display:swap;src:url(../fonts/m-plus-rounded-1c-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:"M PLUS Rounded 1c";font-style:normal;font-weight:700;font-display:swap;src:url(../fonts/m-plus-rounded-1c-latin-700-normal.woff2) format("woff2")}
 :root{
   --s900:#0d1216; --s850:#11171c; --s800:#161e24; --s750:#1b242b; --s700:#212c34; --s600:#2c3943; --s500:#3a4954;
   --glow:#4cc9f0; --glow-hi:#8fe0ff; --glow-lo:#1f6f8b; --glow-wash:rgba(76,201,240,.10);

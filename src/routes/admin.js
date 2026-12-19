@@ -9,6 +9,8 @@ import { hashPassword, passwordProblem } from '../security/passwords.js';
 import { temporaryPassword } from '../services/starters.js';
 import { smsConfig, mailConfig, MASK } from '../services/validate.js';
 
+// The longest a sign-up code can be made to last: long enough to send it by post.
+const MAX_INVITE_MINUTES = 30 * 24 * 60;
 // Built-in apps that can be removed and put back from the Applications tab.
 const RESTORABLE = ['messages', 'news'];
 
@@ -140,15 +142,24 @@ export function adminRoutes(ctx) {
   r.delete('/signups/:id', (req, res) => { const s = signup(req); db.run('DELETE FROM signups WHERE id = ?', s.id); act(req, 'signup.removed', { signup: s.public_id }); res.json({ ok: true }); });
 
   // ---- invite codes ----
+  // What a printed or emailed code needs: where to sign up, and whether there's an email step.
+  const signUpInfo = () => ({ signUpUrl: `${settings.site().portalUrl}/signup`, confirmEmail: messaging.mailEnabled() });
   r.get('/invites', (req, res) => {
-    res.json({ invites: db.all('SELECT * FROM invites ORDER BY created_at DESC LIMIT 50').map((i) => ({ code: i.code, createdBy: i.created_by, createdAt: i.created_at, expiresAt: i.expires_at, status: inviteStatus(i) })) });
+    res.json({
+      invites: db.all('SELECT * FROM invites ORDER BY created_at DESC LIMIT 50').map((i) => ({ code: i.code, createdBy: i.created_by, createdAt: i.created_at, expiresAt: i.expires_at, status: inviteStatus(i) })),
+      defaultMinutes: settings.security().inviteMinutes, maxMinutes: MAX_INVITE_MINUTES, ...signUpInfo(),
+    });
   });
+  // A code lasts the default from Settings, or as long as the admin chooses (5 minutes to 30 days), e.g. to post it.
+  // It still works only once, and every sign-up with it still needs approval.
   r.post('/invites', (req, res) => {
     const code = inviteCode();
-    const minutes = settings.security().inviteMinutes;
-    db.run('INSERT INTO invites (code, created_by, created_at, expires_at) VALUES (?, ?, ?, ?)', code, req.user.username, Date.now(), Date.now() + minutes * 60e3);
-    act(req, 'invite.created', { code: code.slice(0, 4) + '…' });
-    res.json({ code, expiresAt: Date.now() + minutes * 60e3 });
+    const asked = Math.round(Number(req.body.minutes));
+    const minutes = asked > 0 ? Math.min(MAX_INVITE_MINUTES, Math.max(5, asked)) : settings.security().inviteMinutes;
+    const expiresAt = Date.now() + minutes * 60e3;
+    db.run('INSERT INTO invites (code, created_by, created_at, expires_at) VALUES (?, ?, ?, ?)', code, req.user.username, Date.now(), expiresAt);
+    act(req, 'invite.created', { code: code.slice(0, 4) + '…', minutes });
+    res.json({ code, expiresAt, ...signUpInfo() });
   });
   r.post('/invites/:code/revoke', (req, res) => { db.run('UPDATE invites SET revoked_at = ? WHERE code = ?', Date.now(), req.params.code); act(req, 'invite.revoked', { code: req.params.code.slice(0, 4) + '…' }); res.json({ ok: true }); });
 

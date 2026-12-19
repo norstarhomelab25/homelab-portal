@@ -1,4 +1,6 @@
 // Builds the portal: database, services and HTTP routes. Used by server.js, the CLI and the tests.
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -28,6 +30,25 @@ import { createOidc } from './oidc/provider.js';
 import { demoHandler } from './demo.js';
 
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+
+/**
+ * A fingerprint of every file under public/assets. The page loads its scripts and styles from
+ * /assets/v-<fingerprint>/…, so each release has new addresses: browsers can keep files for a year and
+ * still never run old scripts against a new server. (Scripts import each other by relative path, so the
+ * whole set follows main.js.)
+ */
+export function assetVersion(dir) {
+  const h = crypto.createHash('sha256');
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else h.update(`${path.relative(dir, p)}\0`).update(fs.readFileSync(p));
+    }
+  };
+  walk(dir);
+  return h.digest('hex').slice(0, 12);
+}
 
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self'",
@@ -105,13 +126,25 @@ export function createApp(ctx) {
   app.use('/api', meRoutes(ctx));
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'not_found', 'No such endpoint.')));
 
-  app.use('/assets', express.static(path.join(PUBLIC, 'assets'), { maxAge: config.env === 'production' ? '1d' : 0, index: false }));
+  // Scripts, styles and fonts. Under /assets/v-<this release's fingerprint>/ they never change, so browsers keep
+  // them; anything else (an old page asking for an older release's files, or a plain /assets/ address) gets the
+  // current file and has to check back next time.
+  const ASSET_V = assetVersion(path.join(PUBLIC, 'assets'));
+  const prod = config.env === 'production';
+  app.use('/assets', (req, res, next) => {
+    const m = /^\/v-([0-9a-f]{12})(\/.*)$/.exec(req.url);
+    if (m) req.url = m[2];
+    res.set('Cache-Control', prod && m && m[1] === ASSET_V ? 'public, max-age=31536000, immutable' : 'no-cache');
+    next();
+  }, express.static(path.join(PUBLIC, 'assets'), { cacheControl: false, index: false }), (_req, res) => res.status(404).type('text').send('Not found'));
   app.get('/favicon.svg', (_req, res) => res.sendFile(path.join(PUBLIC, 'favicon.svg')));
-  // Every other GET is the single-page app; it decides what to show.
+  // Every other GET is the single-page app; it decides what to show. It's never cached, and it points at this
+  // release's assets.
+  const page = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8').replaceAll('"/assets/', `"/assets/v-${ASSET_V}/`);
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     res.set('Cache-Control', 'no-cache');
-    res.sendFile(path.join(PUBLIC, 'index.html'));
+    res.type('html').send(page);
   });
 
   // eslint-disable-next-line no-unused-vars

@@ -46,7 +46,8 @@ export function signupRoutes(ctx) {
       db.run('UPDATE invites SET claimed_by = ? WHERE code = ?', publicId, code);
       db.run('INSERT INTO signups (id, public_id, code, created_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?)', sha256(token), publicId, code, Date.now(), clientIp(req), userAgent(req));
     });
-    res.cookie(COOKIES.signup, token, cookie());
+    // Kept for 14 days: the person may have to wait a while for approval, and the code can't be used twice.
+    res.cookie(COOKIES.signup, token, cookie({ maxAge: 14 * 86400e3 }));
     audit.log('signup.started', { signup: publicId }, { ip: clientIp(req) });
     res.json({ ok: true });
   });

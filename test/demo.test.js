@@ -35,7 +35,7 @@ test('nothing else of the portal is reachable on the demo host', async () => {
 
 test('the real portal keeps working and links to the demo', async () => {
   const page = await (await fetch(P.base + '/')).text();
-  assert.match(page, /assets\/js\/main\.js/);
+  assert.match(page, /assets\/v-[0-9a-f]{12}\/js\/main\.js/);
   assert.doesNotMatch(page, /Demo controls/);
   const state = await (await fetch(P.base + '/api/setup/state')).json();
   assert.equal(state.demoUrl, 'https://demo.example.com/');

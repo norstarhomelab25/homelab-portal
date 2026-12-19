@@ -128,7 +128,7 @@ docker compose up -d
 
 In Portainer: open the stack, click **Update the stack**, turn on **Re-pull image**, and click **Update**. To build it yourself instead, run `git pull`, `docker compose build portal` and `docker compose up -d`.
 
-The database upgrades itself on start, and your data in `./data` (or the volume) is kept.
+The database upgrades itself on start, and your data in `./data` (or the volume) is kept. Browsers pick up the new version the next time a portal page loads: the page points at scripts and styles under an address that changes with every release, so nobody has to clear their cache.
 
 ## More
 

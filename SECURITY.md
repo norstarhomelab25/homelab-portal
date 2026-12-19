@@ -123,7 +123,7 @@ Message text is encrypted in the database with the same AES-256-GCM key, so a co
 
 ### Sign-up codes and setup
 
-- **Sign-up codes:** 16 random letters (about 75 bits), valid for 10 minutes by default, claimed by the first person to enter one, and spent when the account is created. New accounts need admin approval, a TOTP setup, and (if email is configured) a confirmed email address before they can sign in.
+- **Sign-up codes:** 16 random letters (about 75 bits), valid for 10 minutes by default or as long as the admin chooses for that code (up to 30 days, for sending one by email or post), claimed by the first person to enter one, and spent when the account is created. Any active code can be revoked. A sign-up started with a code is kept in that browser for 14 days (an `HttpOnly` cookie limited to the sign-up API), so the person can wait for approval and come back. New accounts need admin approval, a TOTP setup, and (if email is configured) a confirmed email address before they can sign in.
 - **New accounts started by an admin:** the temporary password (16 random characters, about 79 bits) is stored only as a hash and shown once. It only opens the sign-up steps for that username, expires after 7 days by default, locks after the usual number of wrong attempts, and stops working when the account is finished or cancelled.
 - **Setup:** until setup is finished, every API except the setup wizard's is closed, and the wizard only works with the one-time setup code printed in the server log. When setup finishes, the setup API turns itself off.
 

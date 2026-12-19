@@ -9,9 +9,45 @@ const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Ma
 // Phone-app web views can't print, so the print button is left out there.
 const IN_APP = /HomelabPortalApp\//.test(navigator.userAgent);
 
+/** Time left on a code: 4:59 under an hour, then "5 h 20 min", then "6 days 23 h". */
+const timeLeft = (ms) => {
+  if (ms < 3600e3) return mmss(ms);
+  const h = Math.floor(ms / 3600e3), d = Math.floor(h / 24);
+  return d >= 1 ? `${d} ${d === 1 ? 'day' : 'days'} ${h % 24} h` : `${h} h ${Math.floor((ms % 3600e3) / 60e3)} min`;
+};
+/** "10 minutes", "1 hour", "1 day", "30 days". */
+const duration = (min) => {
+  const [n, u] = min % 1440 === 0 ? [min / 1440, 'day'] : min % 60 === 0 ? [min / 60, 'hour'] : [min, 'minute'];
+  return `${n} ${u}${n === 1 ? '' : 's'}`;
+};
+const localDate = (t) => new Date(t).toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+
+/** A printable invitation with a sign-up code, to post or hand to someone. */
+function codeSlip(nc) {
+  return `<div class="slip">
+    <p class="slip-site">${esc(site.name)}</p>
+    <h1>You’re invited</h1>
+    <p>Here’s a code to make your ${esc(site.name)} account. It signs you in to every app here.</p>
+    <table class="slip-creds">
+      <tr><th>Sign up at</th><td><code>${esc(nc.signUpUrl || location.origin + '/signup')}</code></td></tr>
+      <tr><th>Sign-up code</th><td><code class="slip-pw">${esc(nc.code)}</code></td></tr>
+    </table>
+    <p class="slip-until">Use it before <b>${esc(localDate(nc.expiresAt))}</b>. It works once. After that, ask for a new one.</p>
+    <h2>What happens next</h2>
+    <ol>
+      <li>Go to the address above and enter the code.</li>
+      <li>Add your name, email address and mobile number, and choose a username and password.</li>
+      <li>Wait for an administrator to approve your account. You can close the page and come back to the same address on the same device later.</li>
+      <li>Set up an authenticator app on your phone (Nextcloud Authenticator, iCloud Passwords, Aegis or similar). You’ll use its 6-digit code each time you sign in.</li>
+      ${nc.confirmEmail ? '<li>Open the email we send you and confirm your address.</li>' : ''}
+    </ol>
+    <p class="slip-keep">Keep this private until you’ve signed up: the code works only once, for whoever uses it first.</p>
+  </div>`;
+}
+
 /** A printable slip to hand to someone whose account an admin started. Times are in the reader's local time. */
 function starterSlip(ns) {
-  const until = new Date(ns.expiresAt).toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  const until = localDate(ns.expiresAt);
   const url = ns.signInUrl || location.origin;
   return `<div class="slip">
     <p class="slip-site">${esc(site.name)}</p>
@@ -80,7 +116,7 @@ export async function viewAdmin(_q, mode = 'portal') {
     act(name, { id: sel.dataset.uact, u: sel.dataset.uname }, sel);
   });
   every(1000, () => {
-    $$('[data-exp]').forEach((el) => { const ms = +el.dataset.exp - Date.now(); el.textContent = ms > 0 ? mmss(ms) : 'Expired'; });
+    $$('[data-exp]').forEach((el) => { const ms = +el.dataset.exp - Date.now(); el.textContent = ms > 0 ? timeLeft(ms) : 'Expired'; });
     $$('[data-idle]').forEach((el) => { el.textContent = hms(+el.dataset.idle - Date.now()); });
     const el = $('#elev');
     if (el) { const ms = elevatedUntil - Date.now(); if (ms <= 0) gate('Elevated access expired. Enter a new code to continue.'); else el.textContent = mmss(ms); }
@@ -208,14 +244,14 @@ export async function viewAdmin(_q, mode = 'portal') {
         <td class="nowrap">${!p.approved && !p.denied ? `<button type="button" data-act="approve" data-id="${esc(p.id)}">Approve</button> <button type="button" class="danger" data-act="deny" data-id="${esc(p.id)}">Deny…</button>` : `<button type="button" data-act="drop-signup" data-id="${esc(p.id)}">Remove</button>`}</td></tr>`; }).join('')}</tbody></table>${help}`;
   }
 
-  function codesTab({ invites }) {
+  function codesTab({ invites, defaultMinutes = 10, maxMinutes = 43200 }) {
     const cls = { active: 'st-ok', in_use: 'st-warn', used: 'st-mute', expired: 'st-mute', revoked: 'st-bad' };
     const label = { active: 'Active', in_use: 'In use', used: 'Used', expired: 'Expired', revoked: 'Revoked' };
-    const nc = NEWCODE && invites.find((i) => i.code === NEWCODE && i.status === 'active');
-    return `<div class="adm-bar"><button type="button" data-act="gencode">Generate sign-up code</button><span class="st-mute">Codes work once, expire after a few minutes, and stop working when the account is created.</span></div>
-      ${nc ? `<div class="newcode">New code <code>${esc(nc.code)}</code> Expires in <b data-exp="${nc.expiresAt}">${mmss(nc.expiresAt - Date.now())}</b> <button type="button" data-act="copycode" data-code="${esc(nc.code)}">Copy</button></div>` : ''}
+    const nc = NEWCODE && invites.find((i) => i.code === NEWCODE.code && i.status === 'active');
+    return `<div class="adm-bar"><button type="button" data-act="gencode" data-def="${defaultMinutes}" data-max="${maxMinutes}">Generate sign-up code…</button><span class="st-mute">Each code works once, for as long as you choose (up to ${duration(maxMinutes)}). You still approve every sign-up.</span></div>
+      ${nc ? `<div class="newcode">New code <code>${esc(nc.code)}</code> Expires in <b data-exp="${nc.expiresAt}" title="${esc(utc(nc.expiresAt))} UTC">${timeLeft(nc.expiresAt - Date.now())}</b> <button type="button" data-act="copycode" data-code="${esc(nc.code)}">Copy</button>${IN_APP ? '' : ' <button type="button" data-act="printcode">Print</button>'}</div>` : ''}
       ${invites.length ? `<table class="tbl"><thead><tr><th>Code</th><th>Created by</th><th>Created (UTC)</th><th class="num">Expires in</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-      ${invites.map((i) => `<tr class="${i.status === 'active' || i.status === 'in_use' ? '' : 'dim'}"><td><code>${esc(i.code)}</code></td><td>${v(i.createdBy)}</td><td class="nowrap">${utc(i.createdAt)}</td><td class="num">${i.status === 'active' ? `<span data-exp="${i.expiresAt}">${mmss(i.expiresAt - Date.now())}</span>` : '&ndash;'}</td><td><span class="${cls[i.status]}">${label[i.status]}</span></td><td>${i.status === 'active' ? `<button type="button" class="danger" data-act="revoke" data-code="${esc(i.code)}">Revoke…</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No sign-up codes yet.</div>'}`;
+      ${invites.map((i) => `<tr class="${i.status === 'active' || i.status === 'in_use' ? '' : 'dim'}"><td><code>${esc(i.code)}</code></td><td>${v(i.createdBy)}</td><td class="nowrap">${utc(i.createdAt)}</td><td class="num nowrap">${i.status === 'active' ? `<span data-exp="${i.expiresAt}" title="${esc(utc(i.expiresAt))} UTC">${timeLeft(i.expiresAt - Date.now())}</span>` : '&ndash;'}</td><td><span class="${cls[i.status]}">${label[i.status]}</span></td><td>${i.status === 'active' ? `<button type="button" class="danger" data-act="revoke" data-code="${esc(i.code)}">Revoke…</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No sign-up codes yet.</div>'}`;
   }
 
   function appsTab({ apps, issuer, missingBuiltins = [] }) {
@@ -276,7 +312,7 @@ export async function viewAdmin(_q, mode = 'portal') {
         <tr><td>Longest session</td><td><input id="s-maxh" size="5" value="${sec.maxSessionHours}"> hours</td></tr>
         <tr><td>Text code on new devices</td><td><label><input type="checkbox" id="s-sms" ${sec.smsOnNewDevice ? 'checked' : ''}> Yes</label></td></tr>
         <tr><td>Trust a device for</td><td><input id="s-trust" size="5" value="${sec.deviceTrustDays}"> days</td></tr>
-        <tr><td>Sign-up codes last</td><td><input id="s-inv" size="5" value="${sec.inviteMinutes}"> minutes</td></tr>
+        <tr><td>Sign-up codes last</td><td><input id="s-inv" size="5" value="${sec.inviteMinutes}"> minutes by default <span class="small">(you can choose up to 30 days for each code)</span></td></tr>
         <tr><td></td><td><button type="submit">Save</button> <span id="s-msg" class="small"></span></td></tr>
       </table></form></fieldset>
 
@@ -422,7 +458,21 @@ export async function viewAdmin(_q, mode = 'portal') {
           if (!(await ask({ title: 'Deny sign-up', msg: 'Deny this sign-up request? Its sign-up code is revoked.', ok: 'Deny', danger: true }))) return;
           busyEl(); await api('POST', `/api/admin/signups/${d.id}/deny`, {}); break;
         case 'drop-signup': busyEl(); await api('DELETE', `/api/admin/signups/${d.id}`); break;
-        case 'gencode': busyEl(); NEWCODE = (await api('POST', '/api/admin/invites', {})).code; break;
+        case 'gencode': {
+          const def = +d.def || 10, max = +d.max || 43200;
+          const lengths = [def, 60, 1440, 10080, max].filter((m, i, all) => m <= max && all.indexOf(m) === i);
+          const minutes = await ask({
+            title: 'New sign-up code',
+            msgHTML: 'How long should it work? Choose longer if you’re sending it by email or post. It still works only once, and you approve each sign-up.',
+            input: String(def), options: lengths.map((m) => ({ value: String(m), label: duration(m) + (m === def ? ' (the default)' : '') })), ok: 'Generate',
+          });
+          if (minutes == null) return;
+          busyEl();
+          const r = await api('POST', '/api/admin/invites', { minutes: +minutes });
+          NEWCODE = { code: r.code, expiresAt: r.expiresAt, signUpUrl: r.signUpUrl, confirmEmail: r.confirmEmail };
+          break;
+        }
+        case 'printcode': if (NEWCODE) printSlip(codeSlip(NEWCODE)); return;
         case 'newstarter': {
           const username = await ask({ title: 'New account', msgHTML: 'Choose their username. You’ll get a temporary password to give them with it. When they sign in, they add their own details, choose their own password and set up an authenticator.', input: '', ok: owner ? 'Next' : 'Create account' });
           if (username == null || !username.trim()) return;

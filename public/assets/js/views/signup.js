@@ -39,7 +39,7 @@ export async function viewSignup(q) {
     setCard(card, `
       ${steps(0)}
       <h1>Enter your sign-up code</h1>
-      <p class="lede">An administrator gives you this code. It’s 16 letters and only works for a few minutes after it’s made.</p>
+      <p class="lede">An administrator gives you this code. It’s 16 letters and works once.</p>
       ${err ? alertBox('warn', err) : ''}
       <form id="f" novalidate>
         <div class="field"><label for="code">Sign-up code</label><input class="input mono" id="code" placeholder="ABCD-EFGH-IJKL-MNOP" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="19"></div>
@@ -95,7 +95,7 @@ export async function viewSignup(q) {
       ${steps(1)}
       <div class="big-icon">${svg('users')}</div>
       <h1>Almost there</h1>
-      <p class="lede">Your details are saved. An administrator still needs to approve the account. This page moves on by itself as soon as they do.</p>
+      <p class="lede">Your details are saved. An administrator still needs to approve the account. This page moves on by itself as soon as they do. You can also close it and come back to this address on this device later.</p>
       ${apprBox()}`);
   }
 
@@ -141,12 +141,16 @@ export async function viewSignup(q) {
       <a class="btn ghost block" href="/">Back to sign in</a>`);
   }
 
-  // Signed in with a temporary password: carry on with the account the admin started.
-  if (q?.get('finish')) {
-    try {
-      const st = await api('GET', '/api/signup/status');
-      if (st.starter) { STARTER = st.starter; return renderDetails(); }
-    } catch (e) { return renderCode(oops(e)); }
+  // Pick up where the person left off: a code they already entered can't be entered again. (Signed in with a
+  // temporary password, it's the account the admin started.)
+  let st = null;
+  try { st = await api('GET', '/api/signup/status'); } catch { /* no sign-up in progress on this device */ }
+  if (st?.starter) { STARTER = st.starter; return renderDetails(); }
+  if (st && !STARTER) {
+    lastAppr = approvalHTML(st); approved = st.approved;
+    if (st.denied) return renderDenied();
+    if (!st.hasDetails) return renderDetails();
+    return st.approved ? renderTotp() : renderWaiting();
   }
   renderCode();
 }
