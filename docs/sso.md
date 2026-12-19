@@ -33,9 +33,11 @@ Install the **OpenID Connect user backend** app (`user_oidc`), then go to *Admin
 - **Identifier:** anything, e.g. `portal`
 - **Client ID / Client secret:** from the admin console
 - **Discovery endpoint:** the discovery address above
-- **Scope:** `openid email profile groups quota`
-- **Attribute mapping:** user ID `preferred_username`, display name `name`, email `email`, quota `quota`, groups `groups`
+- **Scope:** `openid email profile groups quota`, separated by spaces, not commas
+- **Attribute mapping:** leave **User ID** empty: Nextcloud then uses `sub`, which is the portal username and is always sent. Display name `name`, email `email`, quota `quota`, groups `groups`.
 - Turn off **Use unique user ID** if you want Nextcloud usernames to match portal usernames rather than a hash.
+
+**"Failed to provision the user"** means Nextcloud didn't find the user ID in what the portal sent. Almost always the User ID mapping names a claim that isn't there: a typo, a stray space after it, or `preferred_username` while the Scope lacks `profile`. Empty the field and try again. If it still fails, check `config.php` for `'disable_account_creation' => true` or `'auto_provision' => false` under `user_oidc`. Nextcloud slows sign-ins down after a few failures; `occ security:bruteforce:reset <your IP>` clears that while you test.
 
 The redirect addresses `https://cloud.<domain>/apps/user_oidc/code` and `/index.php/apps/user_oidc/code` are already registered. To make the portal the default login, set `'user_oidc' => ['allow_multiple_user_backends' => 0]` in `config.php` once you've checked an admin can still sign in.
 
@@ -58,10 +60,23 @@ Registered redirects: `https://photos.<domain>/auth/login`, `/user-settings` and
 Install the **SSO Authentication** plugin (`9p4/jellyfin-plugin-sso`) and add an OpenID provider:
 
 - **Name of the provider:** `portal` (the registered redirects use this name)
-- **OID endpoint:** the issuer above
-- **Client ID / Secret:** from the admin console
+- **OpenID Endpoint:** the full issuer address, `https://<your portal>/oidc`, the same one Immich uses. Anything else, such as just `portal`, crashes the plugin with "Error processing request."
+- **Client ID / Secret:** Jellyfin's own pair from the admin console (the ID starts with `jellyfin-`)
+- **Scheme Override:** `https`. Caddy talks to Jellyfin over plain http, so without this the plugin sends an `http://` address, and the portal refuses it with "redirect_uri did not match".
+- **Enabled:** ticked. A new provider starts switched off.
 - **Roles:** `users`; **Admin roles:** `admins`; **Role claim:** `groups`
 - **Request additional scopes:** `groups`
+- **Enable All Folders:** ticked, or tick the libraries under **Enabled Folders**. With neither, people sign in to an empty Jellyfin.
+- Leave **Default username claim** empty (it then uses `preferred_username`, the portal username) and **Enable Role-Based Folder Access** off unless you add folder mappings.
+
+If the portal still says "redirect_uri did not match", try once more while signed in to the portal as an admin: the error page then shows the address Jellyfin sent, the ones registered for that client ID, and which setting to change. The same details go to the portal's log.
+
+**"Error processing request."** is Jellyfin's message for a crash inside the plugin; Jellyfin's log (*Dashboard → Logs*) has the details under "Error processing request. URL …". The address bar says which step failed:
+
+- **…/sso/OID/start/portal:** it never reached the portal. The **OpenID Endpoint** isn't the full issuer address, the provider isn't **Enabled**, or the name in the link doesn't match the provider's name exactly (`Portal` and `portal` are different).
+- **…/sso/OID/redirect/portal:** the portal signed you in, then the plugin failed. Usually **Enable Role-Based Folder Access** is on with no folder mappings: turn it off.
+
+**Staying signed in.** Jellyfin's own sign-ins don't expire, so the phone apps stay signed in once Jellyfin isn't behind the gateway (its default; see [reverse-proxy.md](reverse-proxy.md)). TV apps such as Roku can't use single sign-on: make sure **Quick Connect** is on (*Dashboard → General*), choose Quick Connect on the TV, and approve the code it shows from the Jellyfin website or phone app (your profile menu → *Quick Connect*).
 
 People sign in at `https://jellyfin.<domain>/sso/OID/start/portal`; the plugin's README shows how to add a button to the login page. Registered redirects: `/sso/OID/redirect/portal` and `/sso/OID/r/portal`.
 

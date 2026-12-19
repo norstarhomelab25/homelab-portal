@@ -49,9 +49,11 @@ The presets use these "native" paths:
 |---|---|
 | Nextcloud | `/remote.php/*` `/ocs/*` `/status.php` `/index.php/login/v2*` `/login/v2*` `/.well-known/*` (desktop/mobile sync and Login Flow v2) |
 | Immich | `/api/*` `/.well-known/immich` (mobile app) |
-| Jellyfin | everything except the web client (`/`, `/web`, `/web/*`), because its apps use the whole API |
+| Jellyfin | everything except the web client (`/`, `/web`, `/web/*`), because its apps use the whole API. Not the default, see below. |
 
-**off**: no gateway check, just a proxy.
+**off**: no gateway check, just a proxy. This is Jellyfin's default: its Android and iPhone apps load the web client from the server, so a check on `/web` signs them out every time the portal session ends, while the API every app uses has to stay open anyway. Jellyfin's own sign-in (through single sign-on) protects it and doesn't expire.
+
+The owner can change an app's mode in the admin console (*Applications → Gateway check → Change…*). Caddy is what applies it, so copy the new Caddyfile from *Settings* and reload Caddy afterwards.
 
 If something doesn't work in an app's phone or desktop client, check the browser's network tab or Caddy's log for the path it uses, and add it to the matcher.
 

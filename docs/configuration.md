@@ -27,7 +27,7 @@
 | Longest session | 24 hours | |
 | Text code on new devices | On | Off = password and TOTP only. |
 | Trust a device for | 90 days | |
-| Sign-up codes last | 10 minutes | |
+| Sign-up codes last | 10 minutes | The default for new codes. Each code can be given its own length, up to 30 days. |
 | Admin verification lasts | 15 minutes | Fixed for now. |
 
 ### Text messages and email
@@ -37,6 +37,25 @@ See [sms-and-email.md](sms-and-email.md). Saved secrets show as `•••••
 ### Quotas
 
 New accounts get 20 GB Nextcloud, 50 GB Immich and 1,000 AI credits a month (the owner is unlimited). Change the defaults in the setup wizard; change them per person in the admin console (Users → Select action → Set storage quotas / Set AI credit limit). Storage quotas reach apps through single sign-on claims; see [sso.md](sso.md).
+
+## People
+
+### New accounts
+
+There are two ways to add someone:
+
+- **Sign-up code** (Sign-up codes → Generate sign-up code…): a code the person enters on the sign-up page. They fill in everything, including their username, and an admin approves them. When you make a code you choose how long it works: the default from Settings (10 minutes unless changed), 1 hour, 1 day, 7 days or 30 days. Pick a long one to send by email or post; **Print** makes a one-page invitation with the sign-up address, the code, when it expires and what to do. A code works once whatever its length, and you can revoke it any time. Someone who has entered a code can close the page and come back to `/signup` on the same device for up to 14 days, for example while they wait for approval.
+- **New account** (Users → New account…): you choose the username and get a temporary password, shown once. Give both to the person, or click **Print signup info** for a one-page slip with the sign-in address, username, temporary password, when it expires and what to do next (not offered inside the phone apps, which can't print). When they sign in with them, they go straight to the sign-up steps with the username fixed and no approval needed: their name, email and phone, a new password of their own (it can't be the temporary one), and their authenticator. The temporary password then stops working. Until they finish, nothing exists in the user list, so the temporary password can't open any app.
+
+  Temporary passwords work for 7 days by default (the API takes 1–30). Wrong guesses count like a normal sign-in: after the usual number of failed attempts the new account locks, and you cancel it and make another. Only the owner can start an administrator account. Pending new accounts are listed under the user table, where you can cancel them.
+
+### Messages
+
+Messages is a built-in app for private one-to-one chat. Everyone starts with it off. Someone can turn it on from the Messages tile or their account menu, or an admin can do it for them (Users → Select action → Turn on Messages). Two people can message each other only while both have it on. Turning it off keeps earlier conversations but stops new messages both ways.
+
+Administrators can't read messages. Nothing in the admin console or its API returns message text or shows who talks to whom; the audit log only records Messages being turned on or off. Message text is encrypted in the database with the server's key (see [SECURITY.md](../SECURITY.md)). Deleting an account deletes its messages.
+
+To turn Messages off for everyone, remove the Messages app under Applications. Conversations are kept, and **Put back** under the table restores it.
 
 ## Apps
 

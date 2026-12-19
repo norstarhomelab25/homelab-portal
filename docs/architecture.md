@@ -79,13 +79,16 @@ src/
   db.js              SQLite + migrations
   cookies.js, http.js
   security/          crypto helpers, scrypt passwords, TOTP, rate limiting
-  services/          settings, users, sessions, messaging, apps (+ Caddyfile), news, audit, validation
-  routes/            auth, signup, me, admin, setup, gateway, guards
+  services/          settings, users, sessions, messaging, apps (+ Caddyfile), news, audit, validation,
+                     starters (accounts an admin started), messages (Messages app)
+  routes/            auth, signup, me, messages, admin, setup, gateway, guards
   oidc/provider.js   OpenID Connect provider
 public/
   index.html         the single page (background art + app container)
   assets/css/        theme
   assets/js/         core.js (helpers), main.js (routes), views/*
+                     (served under /assets/v-<fingerprint of public/assets>/ and cached for a year; the page itself is never
+                     cached, so a new release's files are always used. Scripts import each other by relative path.)
 test/                node:test suites (unit + end-to-end API)
 ```
 
