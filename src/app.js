@@ -18,6 +18,7 @@ import { createApps } from './services/apps.js';
 import { createNews } from './services/news.js';
 import { createStarters } from './services/starters.js';
 import { createMessages } from './services/messages.js';
+import { createPasskeys } from './services/passkeys.js';
 import { createGuards } from './routes/guards.js';
 import { authRoutes } from './routes/auth.js';
 import { signupRoutes } from './routes/signup.js';
@@ -70,6 +71,7 @@ export function createContext(config, { log = console } = {}) {
   ctx.news = createNews(db);
   ctx.starters = createStarters(db);
   ctx.messages = createMessages(db, sealer);
+  ctx.passkeys = createPasskeys(db, settings);
   // Installs from before Messages existed get its tile once; removing it in the admin console then sticks.
   if (settings.site().setupComplete && !settings.get('builtinMessages')) { ctx.apps.addBuiltin('messages'); settings.set('builtinMessages', true); }
   ctx.guards = createGuards(ctx);

@@ -1,5 +1,5 @@
 // Admin console + News Sender. Deliberately plain: grey, Verdana, tables, default buttons.
-import { $, $$, esc, api, ApiError, go, on, every, ask, bindSubmit, copyText, ROLE, app } from '../core.js';
+import { $, $$, esc, api, ApiError, go, on, every, ask, bindSubmit, copyText, ROLE, app, passkeysWork, passkeyGet, passkeyProblem } from '../core.js';
 import { site } from '../site.js';
 import { endedSession, heartbeat } from './launcher.js';
 
@@ -126,14 +126,32 @@ export async function viewAdmin(_q, mode = 'portal') {
   if (!status.elevated) gate(); else render();
 
   function gate(err) {
+    const pk = status.passkeys > 0 && passkeysWork();
     app().innerHTML = `${hdr(false)}<div class="adm-wrap"><div class="gate">
       <fieldset><legend>Administrator verification</legend>
-        <p>Enter the 6-digit code from your authenticator app to continue. Elevated access lasts 15 minutes.</p>
+        <p>${pk ? 'Use your passkey, or enter the 6-digit code from your authenticator app,' : 'Enter the 6-digit code from your authenticator app'} to continue. Elevated access lasts 15 minutes.</p>
+        ${pk ? '<p><button type="button" id="pkv">Verify with a passkey</button></p>' : ''}
         <form id="g" novalidate><table class="form"><tr><td><label for="t">Authenticator code</label></td><td><input id="t" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="000000"></td></tr>
         <tr><td></td><td><button type="submit">Verify</button> &nbsp;<a href="/launch">Cancel</a></td></tr></table></form>
         ${err ? `<p class="err">${esc(err)}</p>` : ''}
         <p class="small">Accounts lock after a few failed attempts. Failed verification codes count toward the limit.</p>
       </fieldset></div>${foot}</div>`;
+    const pkv = $('#pkv');
+    if (pkv) pkv.onclick = async () => {
+      pkv.disabled = true; pkv.textContent = 'Waiting for your passkey…';
+      try {
+        const o = await api('POST', '/api/auth/verify/options', {});
+        const r = await api('POST', '/api/auth/elevate', { passkey: await passkeyGet(o) });
+        elevatedUntil = Date.now() + r.minutes * 60e3;
+        render();
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'locked') return go('/blocked?reason=locked');
+        if (e instanceof ApiError && e.status === 401 && e.code === 'signed_out') return endedSession(e);
+        const msg = passkeyProblem(e);
+        if (msg) return gate(msg);
+        if (document.body.contains(pkv)) { pkv.disabled = false; pkv.textContent = 'Verify with a passkey'; }
+      }
+    };
     $('#t').focus();
     bindSubmit($('#g'), async () => {
       const code = $('#t').value.trim();
@@ -208,6 +226,7 @@ export async function viewAdmin(_q, mode = 'portal') {
         if (u.credits.limit != null) o.push(['credits', 'Set AI credit limit…']);
         o.push(u.messagesOn ? ['messages-off', 'Turn off Messages'] : ['messages-on', 'Turn on Messages']);
         o.push(['reset-totp', 'Reset TOTP…'], ['forget-devices', 'Forget trusted devices']);
+        if (u.passkeys > 0) o.push(['remove-passkeys', 'Remove passkeys…']);
         if (u.online) o.push(['end-sessions', 'End all sessions…']);
         if (u.role !== 'owner' && u.username !== me.username) o.push(['delete', 'Delete user…']);
       }
@@ -217,7 +236,7 @@ export async function viewAdmin(_q, mode = 'portal') {
         <td>${v(u.name)}<br><span class="v sub">${esc(u.email)}</span></td><td class="nowrap">${ROLE[u.role]}</td><td class="nowrap">${st}</td>
         <td class="num">${storage(u.quotas.nextcloudGb)}</td><td class="num">${storage(u.quotas.immichGb)}</td>
         <td class="num">${u.credits.limit == null ? `${u.credits.used.toLocaleString()} / unlimited` : `${u.credits.used.toLocaleString()} / ${u.credits.limit.toLocaleString()}`}</td>
-        <td class="num">${u.devices}</td><td class="nowrap">${u.messagesOn ? 'On' : '<span class="st-mute">Off</span>'}</td><td class="nowrap">${u.lastLoginAt ? utc(u.lastLoginAt) : 'Never'}</td>
+        <td class="num">${u.devices}</td><td class="num">${u.passkeys || 0}</td><td class="nowrap">${u.messagesOn ? 'On' : '<span class="st-mute">Off</span>'}</td><td class="nowrap">${u.lastLoginAt ? utc(u.lastLoginAt) : 'Never'}</td>
         <td>${o.length ? `<select data-uact="${u.id}" data-uname="${esc(u.username)}" aria-label="Actions for ${esc(u.username)}"><option value="">Select action…</option>${o.map(([val, l]) => `<option value="${val}">${l}</option>`).join('')}</select>` : '<span class="st-mute">Owner only</span>'}</td></tr>`;
     }).join('');
     const ns = NEWSTARTER && starters.find((s) => s.id === NEWSTARTER.id && !s.expired);
@@ -228,7 +247,7 @@ export async function viewAdmin(_q, mode = 'portal') {
     return `<div class="adm-bar"><label for="uq">Search</label><input id="uq" size="32" value="${esc(USER_Q)}" placeholder="Username, name or email"><span id="ucount" class="st-mute"></span><span class="sp"></span><button type="button" data-act="newstarter">New account…</button><button type="button" data-tab="codes">Generate sign-up code…</button></div>
       ${ns ? `<div class="newcode">New account <code>${esc(ns.username)}</code> &nbsp; Temporary password <code>${esc(NEWSTARTER.password)}</code> <button type="button" data-act="copycode" data-code="${esc(NEWSTARTER.password)}">Copy</button>${IN_APP ? '' : ' <button type="button" data-act="printstarter">Print signup info</button>'}
         <span class="st-mute">Shown only now. Give both to the person: they sign in with them, then add their details, their own password and an authenticator. Works until ${utc(ns.expiresAt)} UTC.</span></div>` : ''}
-      <table class="tbl" id="ut"><thead><tr><th>Username</th><th>Name / email</th><th>Role</th><th>Status</th><th class="num">Nextcloud quota</th><th class="num">Immich quota</th><th class="num">AI credits</th><th class="num">Devices</th><th>Messages</th><th>Last sign-in (UTC)</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
+      <table class="tbl" id="ut"><thead><tr><th>Username</th><th>Name / email</th><th>Role</th><th>Status</th><th class="num">Nextcloud quota</th><th class="num">Immich quota</th><th class="num">AI credits</th><th class="num">Devices</th><th class="num">Passkeys</th><th>Messages</th><th>Last sign-in (UTC)</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
       ${starters.length ? `<h3 class="adm-sub">New accounts waiting for their first sign-in</h3>
       <table class="tbl"><thead><tr><th>Username</th><th>Role</th><th>Made by</th><th>Made (UTC)</th><th>Temporary password works until (UTC)</th><th>Status</th><th>Actions</th></tr></thead><tbody>${waiting}</tbody></table>` : ''}
       <p class="small">Accounts lock after too many failed sign-in attempts in a row. Passwords app data is end-to-end encrypted per user and is not visible to administrators. Neither are Messages: the admin console only shows whether someone has Messages turned on.</p>`;
@@ -447,6 +466,9 @@ export async function viewAdmin(_q, mode = 'portal') {
           await ask({ title: 'New authenticator key', msgHTML: `Give this key to ${vu} in person. It won’t be shown again.<br><br><code>${esc(r.secret.replace(/(.{4})/g, '$1 ').trim())}</code>`, ok: 'Done', cancel: null });
           break;
         }
+        case 'remove-passkeys':
+          if (!(await ask({ title: 'Remove passkeys', msgHTML: `Remove all of ${vu}’s passkeys? They sign in with their password and authenticator code instead, and can add new passkeys afterwards. Use this if a phone or computer with a passkey is lost.`, ok: 'Remove passkeys', danger: true }))) return;
+          busyEl(); await api('POST', `/api/admin/users/${d.id}/remove-passkeys`, {}); break;
         case 'end-sessions':
           if (!(await ask({ title: 'End all sessions', msgHTML: `Sign ${vu} out everywhere?`, ok: 'End sessions', danger: true }))) return;
           busyEl(); await api('POST', `/api/admin/users/${d.id}/end-sessions`, {}); if (d.u === me.username) return go('/'); break;

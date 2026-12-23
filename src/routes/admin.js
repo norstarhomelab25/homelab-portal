@@ -19,7 +19,7 @@ export function adminRoutes(ctx) {
   const r = Router();
 
   r.get('/status', guards.requireAdmin, (req, res) => {
-    res.json({ elevated: sessions.isElevated(req.session), elevatedUntil: req.session.elevated_until, role: req.user.role, username: req.user.username });
+    res.json({ elevated: sessions.isElevated(req.session), elevatedUntil: req.session.elevated_until, role: req.user.role, username: req.user.username, passkeys: ctx.passkeys.count(req.user.id) });
   });
   r.use(guards.requireElevated);
 
@@ -53,6 +53,7 @@ export function adminRoutes(ctx) {
       users: users.all().map((u) => ({
         ...users.publicView(u), phone: u.phone, online: live.has(u.id), failedAttempts: u.failed_attempts, locked: users.isLocked(u),
         lastLoginAt: u.last_login_at, createdAt: u.created_at, devices: db.get('SELECT COUNT(*) n FROM devices WHERE user_id = ?', u.id).n,
+        passkeys: ctx.passkeys.count(u.id),
         messagesOn: !!u.messages_on,
       })),
       starters: ctx.starters.all().map((s) => ({ ...ctx.starters.publicView(s), locked: s.failed_attempts >= settings.security().maxFailedAttempts })),
@@ -87,6 +88,9 @@ export function adminRoutes(ctx) {
   r.post('/users/:id/unlock', (req, res) => { const u = target(req); users.unlock(u.id); users.clearFailures(u.id); act(req, 'account.unlocked', { username: u.username }); res.json({ ok: true }); });
   r.post('/users/:id/confirm', (req, res) => { const u = target(req); users.update(u.id, { status: 'active', email_token: null }); act(req, 'email.confirmed_by_admin', { username: u.username }); res.json({ ok: true }); });
   r.post('/users/:id/forget-devices', (req, res) => { const u = target(req); db.run('DELETE FROM devices WHERE user_id = ?', u.id); act(req, 'devices.cleared', { username: u.username }); res.json({ ok: true }); });
+  // A lost phone, or a passkey someone shouldn't have: take them all off the account. The person signs in
+  // with their password and code again, and can add new ones.
+  r.post('/users/:id/remove-passkeys', (req, res) => { const u = target(req); const n = ctx.passkeys.removeAll(u.id); act(req, 'passkeys.removed', { username: u.username, count: n }); res.json({ ok: true, removed: n }); });
   r.post('/users/:id/end-sessions', (req, res) => { const u = target(req); sessions.endForUser(u.id, 'revoked'); act(req, 'sessions.ended', { username: u.username }); res.json({ ok: true }); });
   r.post('/users/:id/reset-totp', (req, res) => {
     const u = target(req);

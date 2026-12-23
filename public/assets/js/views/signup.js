@@ -112,7 +112,7 @@ export async function viewSignup(q) {
     setCard(card, `
       ${steps(2)}
       <h1>Set up your authenticator</h1>
-      <p class="lede">Scan this with your authenticator app (Nextcloud Authenticator, iCloud Passwords, Aegis…). You’ll use its code every time you sign in.</p>
+      <p class="lede">Scan this with your authenticator app (Nextcloud Authenticator, iCloud Passwords, Aegis…). You’ll use its code when you sign in (once you’re in, you can add a passkey to skip it).</p>
       ${err ? alertBox('warn', err) : ''}
       <div class="qr">${t.qr}</div>
       <div class="keybox"><code>${esc(grouped)}</code><button type="button" id="copy">Copy</button></div>

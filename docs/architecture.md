@@ -23,6 +23,17 @@ browser                    portal
 
 Each step checks the lockout counter. The challenge between steps lives in `login_challenges`, keyed by the SHA-256 of the `hp_login` cookie.
 
+Or with a passkey, in one step:
+
+```
+browser                              portal
+  │ POST /api/auth/passkey/options    │  a fresh challenge  → sets hp_passkey (10 min, Strict)
+  │ navigator.credentials.get()       │  (the device asks for face, fingerprint or PIN)
+  │ POST /api/auth/passkey            │  signature, address and challenge ok? → sets hp_session
+```
+
+The sign-in page also offers saved passkeys in the username box's autofill list (`autocomplete="username webauthn"`), which runs the same requests. Adding a passkey (`/api/me/passkeys/options`, then `/api/me/passkeys`) and confirming it's you with one (`/api/auth/verify/options`, then `/api/auth/verify` or `/api/auth/elevate`) work the same way, with challenges tied to the session.
+
 ### Opening an app
 
 ```
@@ -59,6 +70,8 @@ One SQLite database, `data/portal.db`. Main tables:
 | `sessions` | SHA-256 of each session token, activity and presence times, admin-verification expiry |
 | `devices` | SHA-256 of trusted-device cookies |
 | `login_challenges` | In-progress sign-ins between steps |
+| `passkeys` | Public keys of people's passkeys, with name, provider, sign counter and last use |
+| `passkey_challenges` | Outstanding passkey challenges, each usable once |
 | `invites`, `signups` | Sign-up codes and in-progress sign-ups |
 | `apps` | Launcher tiles, gateway settings, OIDC clients (sealed secrets) |
 | `news`, `news_reads`, `outbox` | The news feed, who read what, sent newsletters |
@@ -80,7 +93,7 @@ src/
   cookies.js, http.js
   security/          crypto helpers, scrypt passwords, TOTP, rate limiting
   services/          settings, users, sessions, messaging, apps (+ Caddyfile), news, audit, validation,
-                     starters (accounts an admin started), messages (Messages app)
+                     starters (accounts an admin started), messages (Messages app), passkeys
   routes/            auth, signup, me, messages, admin, setup, gateway, guards
   oidc/provider.js   OpenID Connect provider
 public/

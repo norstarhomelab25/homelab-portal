@@ -172,6 +172,29 @@ const MIGRATIONS = [
    );
    CREATE INDEX messages_pair ON messages(sender_id, recipient_id, id);
    CREATE INDEX messages_unread ON messages(recipient_id, read_at);`,
+
+  // 0.3: passkeys. Only the public half of each key is stored: it can check a sign-in, never make one.
+  `CREATE TABLE passkeys (
+     id            INTEGER PRIMARY KEY,
+     user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     credential_id TEXT NOT NULL UNIQUE,      -- base64url, as the browser reports it
+     public_key    BLOB NOT NULL,             -- COSE public key
+     counter       INTEGER NOT NULL DEFAULT 0,
+     transports    TEXT,                      -- JSON list: internal, hybrid, usb...
+     aaguid        TEXT,                      -- which password manager or device made it
+     backed_up     INTEGER NOT NULL DEFAULT 0, -- synced (iCloud Keychain, Google Password Manager...)
+     name          TEXT NOT NULL,
+     created_at    INTEGER NOT NULL,
+     last_used_at  INTEGER
+   );
+   CREATE INDEX passkeys_user ON passkeys(user_id);
+   CREATE TABLE passkey_challenges (
+     id         TEXT PRIMARY KEY,             -- sha256 of the sign-in cookie, or purpose:session id
+     user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,   -- empty for "any passkey" sign-in
+     purpose    TEXT NOT NULL CHECK (purpose IN ('signin','register','verify')),
+     challenge  TEXT NOT NULL,
+     expires_at INTEGER NOT NULL
+   );`,
 ];
 
 export function openDatabase(dataDir) {

@@ -174,7 +174,9 @@ export function createOidc(ctx) {
       }
       sessions.touch(r.session, { activity: true });
       ctx.audit.log('sso.login', { app: app.id }, { actor: r.user.username });
-      return provider.interactionFinished(req, res, { login: { accountId: r.user.username, amr: ['pwd', 'otp'] } }, { mergeWithLastSubmission: false });
+      // How they signed in (RFC 8176): a passkey with face, fingerprint or PIN, or a password and one-time code.
+      const amr = r.session.method === 'passkey' ? ['hwk', 'mfa'] : ['pwd', 'otp'];
+      return provider.interactionFinished(req, res, { login: { accountId: r.user.username, amr } }, { mergeWithLastSubmission: false });
     } catch (err) {
       if (err.name === 'SessionNotFound') return res.redirect(303, '/blocked?reason=sso-expired');
       next(err);

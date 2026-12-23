@@ -1,4 +1,5 @@
-import { $, $$, esc, api, ApiError, go, on, every, later, sleep, svg, EMBLEM, busy, overlay, ask, scrollHint, initials, firstName, ROLE, setMotionPref, app, bindSubmit } from '../core.js';
+import { $, $$, esc, api, ApiError, go, on, every, later, sleep, svg, EMBLEM, busy, overlay, ask, scrollHint, initials, firstName, ROLE, setMotionPref, app, bindSubmit,
+  passkeysWork, passkeyCreate, passkeyProblem, passkeysAccepted } from '../core.js';
 import { site } from '../site.js';
 import { openMessages } from './messages.js';
 
@@ -194,6 +195,68 @@ export async function viewLaunch() {
     const left = Math.max(0, quota - used), pct = Math.max(0, Math.min(100, (left / quota) * 100));
     return `<div class="meter"><div class="meter-row"><span>${label}</span><span class="num">${left.toLocaleString()} of ${quota.toLocaleString()} left</span></div><div class="track" role="meter" aria-label="${label}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div></div>`;
   }
+  // ---------- passkeys (in the account menu) ----------
+  const shortDay = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric', year: new Date(t).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+  function passkeysHTML() {
+    const list = me.passkeys || [];
+    if (!passkeysWork()) {
+      return list.length ? `<p>You have ${list.length === 1 ? 'a passkey' : `${list.length} passkeys`}. They work in web browsers; in this app, sign in with your password and code.</p>` : '';
+    }
+    const rows = list.map((k) => `<div class="pk-row"><span class="pk-ic">${svg('passkey')}</span><span class="pk-t"><b>${esc(k.name)}</b><small>${k.synced ? 'Synced · ' : ''}Added ${shortDay(k.createdAt)}${k.lastUsedAt ? ` · Last used ${shortDay(k.lastUsedAt)}` : ''}</small></span>
+        <button class="lnk" type="button" data-pkren="${k.id}" aria-label="Rename ${esc(k.name)}">Rename</button><button class="lnk" type="button" data-pkdel="${k.id}" aria-label="Remove ${esc(k.name)}">Remove</button></div>`).join('');
+    return `${rows ? `<div class="pk-list">${rows}</div>` : ''}
+      <button class="btn ghost sm" id="addpk" type="button">${svg('passkey')}<span>${list.length ? 'Add another passkey' : 'Add a passkey'}</span></button>
+      <p class="fine">${list.length ? 'Sign in with your face, fingerprint or device PIN: no password or code. Add one on each device you use, or keep them in a password manager that syncs.' : 'Sign in with your face, fingerprint or device PIN instead of your password and code.'}</p>`;
+  }
+  /** "Confirm it's you" with a fresh authenticator code, when the sign-in was a while ago. */
+  async function confirmIt() {
+    let err = '';
+    for (;;) {
+      const asking = ask({ title: 'Confirm it’s you', msgHTML: `${err ? `<b class="ask-err">${esc(err)}</b><br>` : ''}Enter the current 6-digit code from your authenticator app. You signed in a while ago, and this makes sure nobody else using this device adds their own passkey.`, input: '', ok: 'Continue' });
+      const box = $('#askin');
+      if (box) Object.assign(box, { inputMode: 'numeric', autocomplete: 'one-time-code', maxLength: 6, placeholder: '000000' });
+      const code = await asking;
+      if (code == null) return false;
+      try { await api('POST', '/api/auth/verify', { code: code.replace(/\D/g, ''), clientTime: Date.now() }); return true; } catch (e) {
+        if (e instanceof ApiError && e.code === 'locked') { go('/blocked?reason=locked'); return false; }
+        if (e instanceof ApiError && e.code === 'signed_out') { endedSession(e); return false; }
+        err = e instanceof ApiError ? e.message : 'Couldn’t reach the server. Try again.';
+      }
+    }
+  }
+  const keepScroll = () => { const y = $('#menu .menu-scroll')?.scrollTop || 0; renderMenu(); const m = $('#menu .menu-scroll'); if (m) m.scrollTop = y; };
+  async function addPasskey(btn) {
+    try {
+      let o;
+      try { o = await api('POST', '/api/me/passkeys/options', {}); } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== 'verify_required') throw e;
+        if (!(await confirmIt())) return;
+        o = await api('POST', '/api/me/passkeys/options', {});
+      }
+      const r = await busy(document.body.contains(btn) ? btn : null, 'Waiting for your device…', 0, async () => api('POST', '/api/me/passkeys', { response: await passkeyCreate(o) }));
+      me.passkeys = r.passkeys; keepScroll();
+      await ask({ title: 'Passkey added', msg: `“${r.added.name}” is ready. Next time, choose “Sign in with a passkey” on the sign-in page.`, ok: 'OK', cancel: null });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'signed_out') return endedSession(e);
+      const msg = passkeyProblem(e);
+      if (msg) await ask({ title: 'Passkey not added', msg, ok: 'OK', cancel: null });
+    }
+  }
+  async function renamePasskey(id) {
+    const k = (me.passkeys || []).find((x) => String(x.id) === String(id)); if (!k) return;
+    const name = await ask({ title: 'Rename passkey', msg: 'A name that tells you where it is, like “My iPhone” or “Work laptop”.', input: k.name, ok: 'Save' });
+    if (name == null || !name.trim()) return;
+    try { me.passkeys = (await api('PATCH', `/api/me/passkeys/${k.id}`, { name })).passkeys; keepScroll(); } catch (e) { if (e instanceof ApiError) await ask({ title: 'Not renamed', msg: e.message, ok: 'OK', cancel: null }); }
+  }
+  async function removePasskey(id) {
+    const k = (me.passkeys || []).find((x) => String(x.id) === String(id)); if (!k) return;
+    if (!(await ask({ title: 'Remove passkey?', msg: `You won’t be able to sign in with “${k.name}” anymore. Your password and authenticator code still work, and you can add a new passkey any time.`, ok: 'Remove', danger: true }))) return;
+    try {
+      const r = await api('DELETE', `/api/me/passkeys/${k.id}`);
+      me.passkeys = r.passkeys; passkeysAccepted(r); keepScroll();
+    } catch (e) { if (e instanceof ApiError) await ask({ title: 'Not removed', msg: e.message, ok: 'OK', cancel: null }); }
+  }
+
   function renderMenu() {
     const u = me.user, p = u.prefs;
     $('#um').innerHTML = `
@@ -213,8 +276,9 @@ export async function viewLaunch() {
           <p class="fine">${me.messages.on ? 'People here who have Messages on can message you.' : 'Turn on to message people here, and let them message you.'} Administrators can’t read your messages.</p>` : ''}
         </div>
         <div class="menu-sec"><h4>Security</h4>
+          ${passkeysHTML()}
           <p>${me.session.trustedDevice ? 'This device is trusted, so text codes are skipped here. <button class="lnk" id="forget" type="button">Forget this device</button>' : 'This device isn’t trusted. You’ll get a text code each time you sign in here.'}</p>
-          <p class="fine">Signed in with ${esc(me.session.method)}. You’re signed out after ${Math.round(me.security.idleMinutes / 60 * 10) / 10} hours idle, or when every ${esc(site.name)} page is closed.</p>
+          <p class="fine">Signed in with ${me.session.method === 'passkey' ? 'a passkey' : esc(me.session.method)}. You’re signed out after ${Math.round(me.security.idleMinutes / 60 * 10) / 10} hours idle, or when every ${esc(site.name)} page is closed.</p>
         </div>
         <nav class="menu-links">
           ${u.role !== 'user' ? `<a href="/admin" role="menuitem">${svg('gear')} Admin console</a>` : ''}
@@ -240,6 +304,10 @@ export async function viewLaunch() {
       try { me.messages.on = (await api('PUT', '/api/messages/on', { on: want })).on; } catch { ms.checked = !want; return; }
       const y = $('#menu .menu-scroll').scrollTop; renderMenu(); $('#menu .menu-scroll').scrollTop = y;
     };
+    const ap = $('#addpk');
+    if (ap) ap.onclick = (e) => addPasskey(e.currentTarget);
+    $$('[data-pkren]').forEach((b) => { b.onclick = () => renamePasskey(b.dataset.pkren); });
+    $$('[data-pkdel]').forEach((b) => { b.onclick = () => removePasskey(b.dataset.pkdel); });
     const fg = $('#forget');
     if (fg) fg.onclick = async (e) => { await busy(e.currentTarget, 'Forgetting…', 450, () => api('POST', '/api/me/forget-device', {})); me.session.trustedDevice = false; renderMenu(); };
     $('#signout').onclick = async (e) => { await busy(e.currentTarget, 'Signing out…', 600, () => api('POST', '/api/auth/logout', {}).catch(() => {})); go('/?bye=1'); };
@@ -278,7 +346,10 @@ export async function viewLaunch() {
     scrollHint($('.np-scroll'));
   }
 
-  on(document, 'click', () => { if (menuOpen) { menuOpen = false; renderMenu(); } if (bellOpen) { bellOpen = false; renderBell(); } });
+  on(document, 'click', (e) => {
+    if (e.target.closest?.('.overlay.ask')) return;   // answering a dialog the menu opened keeps the menu open
+    if (menuOpen) { menuOpen = false; renderMenu(); } if (bellOpen) { bellOpen = false; renderBell(); }
+  });
   on(document, 'keydown', (e) => {
     if (e.key !== 'Escape' || $('.overlay')) return;
     if (menuOpen) { menuOpen = false; renderMenu(); $('#chip').focus(); }

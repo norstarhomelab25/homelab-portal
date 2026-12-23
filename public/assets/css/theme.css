@@ -665,3 +665,14 @@ body.adm .tbl .form td{border:0;padding:2px 8px 2px 0}
   #printslip .slip li{margin:0 0 1.5mm}
   #printslip .slip-keep{font-size:9.5pt;color:#444;border-top:1px solid #ccc;padding-top:3mm;margin-top:5mm!important}
 }
+/* passkeys in the account menu */
+.pk-list{display:grid;gap:6px;margin:0 0 10px}
+.pk-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--s600);border-radius:8px;background:var(--s850);font-size:13px}
+.pk-ic{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--glow);background:var(--glow-wash)}
+.pk-ic svg{width:16px;height:16px}
+.pk-t{flex:1;min-width:0;display:grid;gap:2px}
+.pk-t b{color:var(--text);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pk-t small{color:var(--text-3);font-size:11.5px}
+.pk-row .lnk{font-size:12.5px;flex:none}
+.menu-sec .btn.sm{height:34px;padding:0 14px;font-size:13.5px;margin:0 0 8px}
+.ask-err{color:var(--amber);font-weight:600}

@@ -19,13 +19,14 @@ npm test
 
 - `test/unit.test.js`: TOTP against the RFC 6238 vectors, scrypt, encryption, code formats, phone numbers, the Caddyfile generator.
 - `test/api.test.js`: the whole flow over HTTP against a real server with a throwaway database. Covers the setup wizard, sign-in with text code and TOTP, trusted devices, the gateway, admin verification, invites and sign-up with approval and email confirmation, lockout and unlock, the newsletter, ending sessions, CSRF, and a complete single sign-on login, including that a signed-out portal session blocks SSO.
+- `test/passkeys.test.js`: adding passkeys, signing in with them, admin verification with them, and the ways a passkey must be refused (replayed, from another site, without face/fingerprint/PIN, removed, someone else's). `test/softkey.js` is a pretend passkey that makes real signatures.
 - `test/ratelimit.test.js`: rate limits with test mode's relaxed limits turned off.
 
 Text messages and email go to an in-memory outbox in tests (`ctx.memory`).
 
 ## Conventions
 
-- **Dependencies:** as few as possible, and only well-known ones. Crypto uses `node:crypto`; the database uses `node:sqlite`.
+- **Dependencies:** as few as possible, and only well-known ones. Crypto uses `node:crypto`; the database uses `node:sqlite`. Passkey checks use `@simplewebauthn/server` rather than hand-written WebAuthn parsing.
 - **Secrets:** never store them in plain text. Use `sealer.seal()`, or store a SHA-256 for tokens that only need comparing.
 - **Errors:** every API error is `{ error: <code>, message: <sentence for people> }`. Throw with `fail(status, code, message)`.
 - **Front end:** escape everything with `esc()` before it goes into HTML. No inline scripts (the CSP forbids them).

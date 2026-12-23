@@ -31,6 +31,8 @@ const routes = {};
 export const on = (t, type, fn, opt) => { t.addEventListener(type, fn, opt); cleanups.push(() => t.removeEventListener(type, fn, opt)); };
 export const every = (ms, fn) => { const id = setInterval(fn, ms); cleanups.push(() => clearInterval(id)); return id; };
 export const later = (ms, fn) => { const id = setTimeout(fn, ms); cleanups.push(() => clearTimeout(id)); return id; };
+/** Runs when this page is left (another route is shown). */
+export const onLeave = (fn) => { cleanups.push(fn); };
 export function registerRoutes(map) { Object.assign(routes, map); }
 export function currentRoute() { return location.pathname.replace(/\/+$/, '') || '/'; }
 export function go(path, { replace = false } = {}) {
@@ -188,6 +190,57 @@ export function overlay(html, fromEl, onClose) {
   cleanups.push(() => document.removeEventListener('keydown', keyFn));
   ov.addEventListener('mousedown', (e) => { if (e.target === ov) close(); });
   return { ov, close };
+}
+
+// ---------- passkeys ----------
+// The phone apps show the portal in a built-in web view, which can't reach the phone's passkeys, so the
+// apps keep to the password and code.
+const IN_PORTAL_APP = /HomelabPortalApp\//.test(navigator.userAgent);
+export const passkeysWork = () => !IN_PORTAL_APP && window.isSecureContext && !!window.PublicKeyCredential && !!navigator.credentials;
+/** A device that can unlock passkeys itself (Face ID, Touch ID, Windows Hello, an Android screen lock). */
+export async function hasPasskeyUnlock() {
+  try { return passkeysWork() && !!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()); } catch { return false; }
+}
+/** Offers saved passkeys in the username box's autofill list. */
+export async function canAutofillPasskeys() {
+  try { return passkeysWork() && !!(await PublicKeyCredential.isConditionalMediationAvailable?.()); } catch { return false; }
+}
+const toBuf = (s) => { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; };
+const toB64u = (buf) => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const credList = (list) => (list || []).map((c) => ({ ...c, id: toBuf(c.id) }));
+const common = (c) => ({ id: c.id, rawId: toB64u(c.rawId), type: c.type, authenticatorAttachment: c.authenticatorAttachment || undefined, clientExtensionResults: c.getClientExtensionResults?.() || {} });
+/** Makes a passkey from the server's options (navigator.credentials.create), in the JSON form the server reads. */
+export async function passkeyCreate(o) {
+  const c = await navigator.credentials.create({ publicKey: { ...o, challenge: toBuf(o.challenge), user: { ...o.user, id: toBuf(o.user.id) }, excludeCredentials: credList(o.excludeCredentials) } });
+  const r = c.response;
+  return { ...common(c), response: { clientDataJSON: toB64u(r.clientDataJSON), attestationObject: toB64u(r.attestationObject), transports: r.getTransports?.() || [] } };
+}
+/** Uses a passkey (navigator.credentials.get). mediation 'conditional' waits for a pick from the autofill list. */
+export async function passkeyGet(o, { mediation, signal } = {}) {
+  const c = await navigator.credentials.get({ publicKey: { ...o, challenge: toBuf(o.challenge), allowCredentials: credList(o.allowCredentials) }, ...(mediation ? { mediation } : {}), ...(signal ? { signal } : {}) });
+  const r = c.response;
+  return { ...common(c), response: { clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData), signature: toB64u(r.signature), userHandle: r.userHandle ? toB64u(r.userHandle) : undefined } };
+}
+/** What to say when a passkey step didn't finish. '' means nothing: the person closed the prompt, or it timed out. */
+export function passkeyProblem(e) {
+  if (e instanceof ApiError) return e.message;
+  switch (e?.name) {
+    case 'NotAllowedError': case 'AbortError': return '';
+    case 'InvalidStateError': return 'This device or password manager already has a passkey for your account.';
+    case 'SecurityError': return 'Passkeys only work at this portal’s own https:// address. Open it from there and try again.';
+    case 'NotSupportedError': return 'This browser can’t use passkeys. Try an up-to-date Safari, Chrome, Edge or Firefox.';
+    default: return 'The passkey didn’t work. Try again.';
+  }
+}
+// Tell the password manager about passkeys the portal no longer accepts, so it stops offering them.
+// Newer browsers only; elsewhere these do nothing.
+export function passkeyForget(rpId, credentialId) {
+  if (!rpId || !credentialId) return;
+  Promise.resolve().then(() => window.PublicKeyCredential?.signalUnknownCredential?.({ rpId, credentialId })).catch(() => {});
+}
+export function passkeysAccepted({ rpId, userHandle, credentialIds }) {
+  if (!rpId || !userHandle || !Array.isArray(credentialIds)) return;
+  Promise.resolve().then(() => window.PublicKeyCredential?.signalAllAcceptedCredentials?.({ rpId, userId: userHandle, allAcceptedCredentialIds: credentialIds })).catch(() => {});
 }
 
 // ---------- 6-digit code input: one real input drawn as six boxes ----------

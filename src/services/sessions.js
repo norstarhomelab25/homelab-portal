@@ -50,6 +50,7 @@ export function createSessions(db, settings) {
       const sec = settings.security(); const t = Date.now();
       for (const s of db.all('SELECT * FROM sessions')) { const why = expired(s, sec, t); if (why) svc.end(s.id, why); }
       db.run('DELETE FROM login_challenges WHERE expires_at < ?', t);
+      db.run('DELETE FROM passkey_challenges WHERE expires_at < ?', t);
     },
   };
   return svc;

@@ -28,7 +28,16 @@
 | Text code on new devices | On | Off = password and TOTP only. |
 | Trust a device for | 90 days | |
 | Sign-up codes last | 10 minutes | The default for new codes. Each code can be given its own length, up to 30 days. |
-| Admin verification lasts | 15 minutes | Fixed for now. |
+| Admin verification lasts | 15 minutes | Fixed for now. A passkey works as well as a code. |
+
+### Passkeys
+
+There's nothing to turn on. Everyone can add passkeys from their account menu, and the sign-in page offers them. A few things to know:
+
+- Passkeys belong to the portal's host name (`portal.example.com`). They work in up-to-date Safari, Chrome, Edge and Firefox on iPhone, iPad, Mac, Windows, Android and Linux. On a computer without the passkey, the browser shows a QR code to scan with the phone that has it.
+- They don't work if the portal is opened at another address (its IP address, say), or inside the phone apps.
+- If the portal moves to another host name, everyone's passkeys stop working: they sign in with their password and code and add new ones.
+- Text codes and "trusted device" don't apply to passkey sign-ins. Session limits (idle, all pages closed, longest session) apply the same.
 
 ### Text messages and email
 

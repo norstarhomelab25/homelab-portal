@@ -14,6 +14,9 @@ export const PRESETS = {
   nextcloud: {
     name: 'Nextcloud', description: 'Files & sharing', icon: 'cloud', subdomain: 'cloud', port: 8080, protect: 'web',
     nativePaths: ['/remote.php/*', '/ocs/*', '/status.php', '/index.php/login/v2*', '/login/v2*', '/.well-known/*'],
+    // Phones look up the calendar and contacts address here. Behind a proxy, Nextcloud's own answer points at
+    // http://, which iPhones refuse ("verification failed"), so Caddy answers instead, as Nextcloud's docs suggest.
+    redirects: [['/.well-known/caldav', '/remote.php/dav/'], ['/.well-known/carddav', '/remote.php/dav/']],
     redirectUris: (u) => [`${u}/apps/user_oidc/code`, `${u}/index.php/apps/user_oidc/code`],
     // Tiles for Nextcloud's own apps. /index.php/ works whether or not Nextcloud has "pretty URLs" turned on.
     extras: [
@@ -144,6 +147,7 @@ export function caddyfile({ portalUrl, portalUpstream, email, apps, demoHost = n
     seen.add(host);
     const p = PRESETS[a.preset] || {};
     out.push('', `# ${a.name}${a.protect === 'web' ? ' (web UI behind the portal, app paths let through)' : a.protect === 'off' ? ' (no gateway check)' : ''}`, `${host} {`);
+    for (const [from, to] of p.redirects || []) out.push(`\tredir ${from} ${to} 301`);
     if (a.protect === 'off') {
       out.push(`\treverse_proxy ${a.upstream}`);
     } else if (a.protect === 'web' && p.webOnlyPaths) {

@@ -14,7 +14,7 @@ export async function viewAbout() {
         <p>${esc(site.name)} replaces a pile of bookmarks and separate logins. You sign in once, and everything you’re allowed to use, from files and photos to movies, calendars and a local AI, is one click away.</p>
       </section>
       <div class="feats">
-        <div class="card frame feat"><div class="tile-icon">${svg('shieldOk')}</div><h3>One careful sign-in</h3><p>A password and an authenticator code, plus a text code on devices it hasn’t seen. Single sign-on carries you into each app from there.</p></div>
+        <div class="card frame feat"><div class="tile-icon">${svg('shieldOk')}</div><h3>One careful sign-in</h3><p>A password and an authenticator code, plus a text code on devices it hasn’t seen. Or a passkey: your face, fingerprint or device PIN. Single sign-on carries you into each app from there.</p></div>
         <div class="card frame feat"><div class="tile-icon">${svg('home')}</div><h3>Runs at home</h3><p>The apps run on machines in the house. Files, photos and chats aren’t sitting on someone else’s servers.</p></div>
         <div class="card frame feat"><div class="tile-icon">${svg('key')}</div><h3>Invite only</h3><p>New accounts need a sign-up code from an administrator, and the administrator has to approve them. Nobody just wanders in.</p></div>
       </div>

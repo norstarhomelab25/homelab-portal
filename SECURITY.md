@@ -52,9 +52,22 @@ Six random digits from the OS's secure random generator. Only a salted SHA-256 o
 
 After a successful sign-in with a text code, "Remember this device" sets a separate random cookie (`HttpOnly`, `Secure`, `SameSite=Lax`, 90 days by default). Only its SHA-256 is stored. People can forget their device from their account menu, and admins can clear anyone's devices.
 
+### Passkeys
+
+A passkey is a key pair made by the person's device or password manager (iCloud Keychain, Google Password Manager, Windows Hello, 1Password, a security key…). The private half never leaves it; the portal stores only the public half (`passkeys` table) and checks signatures with [@simplewebauthn/server](https://github.com/MasterKale/SimpleWebAuthn). A stolen database can't be used to sign in.
+
+- **Instead of the password and both codes.** A passkey sign-in is one step. It's accepted only with *user verification* (face, fingerprint or device PIN), so it is two factors in one: something you have (the device or password-manager account) and something you are or know. Passkeys without user verification are refused.
+- **Bound to the portal's address.** Passkeys belong to the portal's host name (`portal.example.com`), and every answer must come from a page at exactly the portal's address (`https://portal.example.com`). Browsers enforce this, and the server checks it too, so a look-alike site gets nothing it can use. This is the main reason passkeys are safer than a password plus a code, which can be typed into a fake page. If the portal ever moves to a different host name, existing passkeys stop working: people sign in with their password and code and add new ones.
+- **Challenges.** Every passkey request uses a fresh random challenge that works once and expires (10 minutes on the sign-in page, 5 minutes otherwise). Sign-in challenges are tied to a `hp_passkey` cookie (`HttpOnly`, `SameSite=Strict`, path `/api/auth/passkey`); the others to the session.
+- **Adding one** needs a recent proof that it's really the account holder: a sign-in in the last 10 minutes, or a fresh authenticator code (or another passkey of theirs). So someone who finds an unlocked computer can't quietly add their own passkey. Wrong codes here count toward the lockout like anywhere else. The browser is told which passkeys the account already has, so the same device isn't added twice. Up to 20 per account.
+- **Lockout.** A passkey can't be guessed, so a failed passkey doesn't count toward the lockout; the endpoints are rate limited (30 a minute per IP). A locked or unconfirmed account stays shut whether or not the person has a passkey.
+- **Removing.** People remove their own passkeys from the account menu; admins can remove all of someone's (Users → Remove passkeys…), for example when a phone is lost. Deleting an account deletes its passkeys. Where the browser supports it, the portal then tells the password manager which passkeys it no longer accepts, so they stop being offered.
+- **Sign counters** are checked when the authenticator reports one. Synced passkeys always report 0, which is normal.
+- **Not in the phone apps.** The apps' built-in web views can't reach the phone's passkeys, so the apps keep to the password and codes.
+
 ### Lockout
 
-Wrong passwords, text codes and authenticator codes (including the admin verification code) all count toward the same limit, 3 by default. An authenticator code that was **already used** is refused but doesn't count: it's a right code typed twice (easy to do when signing in and then opening the admin console), the person is told to wait for the next one, and the audit log records `login.code_reused`. Only a code that matches a step from the last two minutes, at or before the last step used, is treated this way, so the answer can only come back for a code someone already had, and it says nothing about the next code. The rate limit still applies to these requests. When it's reached, the account locks and its sessions end. Two modes:
+Wrong passwords, text codes and authenticator codes (including the admin verification code) all count toward the same limit, 3 by default. Passkeys don't (see above). An authenticator code that was **already used** is refused but doesn't count: it's a right code typed twice (easy to do when signing in and then opening the admin console), the person is told to wait for the next one, and the audit log records `login.code_reused`. Only a code that matches a step from the last two minutes, at or before the last step used, is treated this way, so the answer can only come back for a code someone already had, and it says nothing about the next code. The rate limit still applies to these requests. When it's reached, the account locks and its sessions end. Two modes:
 
 - **Admin unlock** (default, as originally specified): locked until an admin unlocks it.
 - **Cooldown:** unlocks after 15 minutes, doubling each time it happens again.
@@ -83,7 +96,7 @@ Heartbeats from open pages count as presence, not activity, so a forgotten tab d
 
 ### Admin verification
 
-The admin console and News Sender need a fresh authenticator code even for a signed-in admin, and that lasts 15 minutes. Every admin action is written to the audit log with who, what, when and from which IP.
+The admin console and News Sender need a fresh authenticator code, or one of the admin's own passkeys, even for a signed-in admin, and that lasts 15 minutes. Every admin action is written to the audit log with who, what, when and from which IP.
 
 ### The gateway
 

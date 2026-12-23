@@ -1,18 +1,19 @@
 # Homelab Portal
 
-A private, invite-only front door for a home server. People sign in once, with a password, an authenticator code and (on new devices) a text code, and every app they're allowed to use is one click away. Apps sit behind the portal, so a stranger who finds `cloud.your-domain.com` sees a "you need to sign in" page instead of a login form to attack.
+A private, invite-only front door for a home server. People sign in once, with a passkey or with a password, an authenticator code and (on new devices) a text code, and every app they're allowed to use is one click away. Apps sit behind the portal, so a stranger who finds `cloud.your-domain.com` sees a "you need to sign in" page instead of a login form to attack.
 
 > **Status: early (0.1).** Everything below works end to end and has automated tests, but it hasn't had an outside security review yet. Read [SECURITY.md](SECURITY.md) before you put it in front of anything important.
 
 ## What it does
 
 - **One careful sign-in.** Password, then a 6-digit text code the first time someone uses a device, then a TOTP code from any authenticator app. Devices can be remembered so the text step is skipped next time.
+- **Passkeys.** Once signed in, people can add a passkey from their account menu and from then on sign in with their face, fingerprint or device PIN: no password, no codes. Passkeys only work on the portal's own address, so a look-alike site can't collect them. The password and authenticator stay as the backup.
 - **A launcher.** A home screen of app tiles with a news feed, the person's quotas and AI credits, and their preferences.
 - **A gateway for your apps.** Caddy asks the portal "is this person signed in?" before passing a request to Nextcloud, Immich, Jellyfin or anything else. Paths that phone and desktop apps need can be let through.
 - **Single sign-on.** A built-in OpenID Connect provider (using the certified [oidc-provider](https://github.com/panva/node-oidc-provider) library) signs people into Nextcloud, Immich, Jellyfin and others with their portal account, and passes storage quotas along.
 - **Invite-only accounts.** An admin makes a short-lived sign-up code. The new person fills in their details while an admin approves them, then sets up their authenticator and confirms their email. Or an admin starts the account with just a username and a temporary password, and the person signs in with those once to add their details, choose their own password and set up their authenticator.
 - **Messages.** Private one-to-one chat between people who have it turned on, either themselves or by an admin. Admins can switch it on or off for someone but can't read anyone's messages.
-- **An admin console.** Users, approvals, sign-up codes, apps, sessions, an audit log with CSV export, and settings. Admin pages ask for a fresh authenticator code every 15 minutes.
+- **An admin console.** Users, approvals, sign-up codes, apps, sessions, an audit log with CSV export, and settings. Admin pages ask for a fresh authenticator code or passkey every 15 minutes.
 - **News.** A News Sender for emailing the newsletter, which also posts to the bell on everyone's launcher.
 - **Local AI chat** through Ollama, with monthly credits per person.
 - **A setup wizard** that walks through your domain, apps, owner account, text messages and email, then hands you a ready-made Caddyfile.

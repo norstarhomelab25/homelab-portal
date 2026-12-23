@@ -6,7 +6,7 @@ Small Android and iOS apps that show your portal full-screen with a bar at the b
 - **Press and hold Launcher** to reload the page or change the portal's address.
 - Going back: Android's back gesture or button, or a swipe from the left edge on iOS.
 - Downloads go to the Downloads folder on Android. On iOS they open the share sheet, where "Save to Files" keeps them.
-- Sign-in works like a browser: the same codes, the same "trusted device" and the same session rules. If the app sits in the background for longer than the portal's "all pages closed" setting, you sign in again.
+- Sign-in works like a browser: the same codes, the same "trusted device" and the same session rules. The exception is passkeys: the apps' built-in web view can't reach the phone's passkeys, so in the apps you sign in with your password and code. Passkeys added in a browser keep working there. If the app sits in the background for longer than the portal's "all pages closed" setting, you sign in again.
 
 The portal recognises the apps (they add `HomelabPortalApp` to their user agent). Inside them, apps open in the same view instead of a new tab, and sessions show up as "App on Android" or "App on iOS".
 

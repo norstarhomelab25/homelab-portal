@@ -1,5 +1,5 @@
 // Cookie names and options in one place.
-export const COOKIES = { session: 'hp_session', login: 'hp_login', device: 'hp_device', signup: 'hp_signup' };
+export const COOKIES = { session: 'hp_session', login: 'hp_login', device: 'hp_device', signup: 'hp_signup', passkey: 'hp_passkey' };
 
 export function parseCookies(header = '') {
   const out = {};

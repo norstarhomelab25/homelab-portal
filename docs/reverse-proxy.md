@@ -32,6 +32,8 @@ wiki.example.com {
 
 ```caddy
 cloud.example.com {
+	redir /.well-known/caldav /remote.php/dav/ 301
+	redir /.well-known/carddav /remote.php/dav/ 301
 	@native path /remote.php/* /ocs/* /status.php /index.php/login/v2* /login/v2* /.well-known/*
 	handle @native {
 		reverse_proxy 192.168.1.20:8080
@@ -42,6 +44,8 @@ cloud.example.com {
 	}
 }
 ```
+
+The two `redir` lines are for phone calendars and contacts, which ask `/.well-known/caldav` and `/.well-known/carddav` where to go. Behind a proxy, Nextcloud answers with an `http://` address, and iPhones give up with "verification failed", so Caddy answers instead. The generated Caddyfile includes them.
 
 The presets use these "native" paths:
 

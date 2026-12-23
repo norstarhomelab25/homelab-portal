@@ -1,4 +1,4 @@
-// Sign-in: password, then a text code on devices we haven't seen, then TOTP.
+// Sign-in: password, then a text code on devices we haven't seen, then TOTP. Or a passkey on its own.
 import { Router } from 'express';
 import { COOKIES, cookieOptions } from '../cookies.js';
 import { fail, clientIp, userAgent, str, deviceLabel, requireHttps } from '../http.js';
@@ -11,7 +11,7 @@ const STARTER_LOCKED = 'Too many wrong passwords for this new account. Ask an ad
 export const maskPhone = (p) => (p ? `•••• ${String(p).replace(/\D/g, '').slice(-4)}` : null);
 
 export function authRoutes(ctx) {
-  const { db, settings, users, sessions, messaging, audit, config, guards, limit } = ctx;
+  const { db, settings, users, sessions, messaging, audit, config, guards, limit, passkeys } = ctx;
   const r = Router();
   const unknownTries = new Map();   // failed attempts for usernames that don't exist, so they lock like real ones
 
@@ -179,6 +179,37 @@ export function authRoutes(ctx) {
       res.cookie(COOKIES.device, dev, cookieOptions(config, settings, { maxAge: settings.security().deviceTrustDays * 86400e3 }));
     }
     startSession(req, res, user, c.method);
+    res.json({ ok: true, name: user.name, passkeys: passkeys.count(user.id) });
+  });
+
+  // ---- passkeys: one step instead of password + codes ----
+  // A passkey is only unlocked with the person's face, fingerprint or device PIN, and only works on this
+  // portal's own address, so it stands in for the password and every code (text and authenticator).
+  const passkeyCookie = { sameSite: 'strict', path: '/api/auth/passkey', maxAge: 10 * 60e3 };
+
+  r.post('/passkey/options', limit('passkey', 30, 60e3), async (req, res) => {
+    requireHttps(req, config, settings.site().portalUrl);
+    const token = randomToken();
+    const options = await passkeys.authenticationOptions(sha256(token));
+    res.cookie(COOKIES.passkey, token, cookieOptions(config, settings, passkeyCookie));
+    res.json(options);
+  });
+
+  r.post('/passkey', limit('passkey', 30, 60e3), async (req, res) => {
+    requireHttps(req, config, settings.site().portalUrl);
+    const token = req.cookies[COOKIES.passkey];
+    res.clearCookie(COOKIES.passkey, { path: passkeyCookie.path });
+    let pk;
+    try { pk = await passkeys.authenticate(token && sha256(token), 'signin', req.body?.response); } catch (err) {
+      audit.log('login.failed', { stage: 'passkey', error: err.code }, meta(req));
+      throw err;
+    }
+    const user = users.byId(pk.user_id);
+    if (users.isLocked(user)) fail(423, 'locked', LOCKED);
+    if (user.status === 'unconfirmed') fail(403, 'unconfirmed', 'Confirm your email address first. Open the link we emailed you.');
+    if (user.status !== 'active') fail(403, 'inactive', 'This account can’t sign in right now. Ask an administrator.');
+    users.clearFailures(user.id);
+    startSession(req, res, user, 'passkey');
     res.json({ ok: true, name: user.name });
   });
 
@@ -195,17 +226,40 @@ export function authRoutes(ctx) {
     res.json({ ok: true });
   });
 
-  // Admin verification ("step-up"): a fresh TOTP before the admin console or News Sender.
-  r.post('/elevate', limit('totp', 10, 60e3), guards.requireAdmin, (req, res) => {
+  // "Confirm it's you": a fresh authenticator code, or a passkey of this account. It lasts a few minutes
+  // and is needed for the admin console and News Sender, and to add a passkey to an account that signed
+  // in a while ago.
+  async function confirmed(req, stage) {
     const user = users.byId(req.user.id);
-    const code = str(req.body.code, 6);
-    const step = verifyTotp(users.totpSecret(user), code, { lastStep: user.totp_last_step });
-    if (step == null) refuseCode(req, user, code, 'elevation');
-    users.setTotpStep(user.id, step);
+    if (req.body?.passkey) {
+      await passkeys.authenticate(`verify:${req.session.id}`, 'verify', req.body.passkey);
+    } else {
+      const code = str(req.body?.code, 6);
+      const step = verifyTotp(users.totpSecret(user), code, { lastStep: user.totp_last_step });
+      if (step == null) refuseCode(req, user, code, stage);
+      users.setTotpStep(user.id, step);
+    }
     users.clearFailures(user.id);
     sessions.elevate(req.session);
-    audit.log('admin.elevated', {}, { actor: user.username, ip: clientIp(req) });
-    res.json({ ok: true, minutes: settings.security().elevationMinutes });
+    return { ok: true, minutes: settings.security().elevationMinutes, method: req.body?.passkey ? 'passkey' : 'code' };
+  }
+
+  r.post('/verify/options', limit('passkey', 30, 60e3), guards.requireUser, async (req, res) => {
+    if (!passkeys.count(req.user.id)) fail(409, 'no_passkeys', 'You don’t have a passkey yet. Use your authenticator code.');
+    res.json(await passkeys.authenticationOptions(`verify:${req.session.id}`, { user: req.user }));
+  });
+
+  r.post('/verify', limit('totp', 10, 60e3), guards.requireUser, async (req, res) => {
+    const out = await confirmed(req, 'verify');
+    audit.log('account.verified', { method: out.method }, { actor: req.user.username, ip: clientIp(req) });
+    res.json(out);
+  });
+
+  // Admin verification ("step-up") before the admin console or News Sender.
+  r.post('/elevate', limit('totp', 10, 60e3), guards.requireAdmin, async (req, res) => {
+    const out = await confirmed(req, 'elevation');
+    audit.log('admin.elevated', { method: out.method }, { actor: req.user.username, ip: clientIp(req) });
+    res.json(out);
   });
 
   return r;

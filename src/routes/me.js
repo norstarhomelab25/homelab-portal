@@ -1,11 +1,11 @@
-// The signed-in user: profile, preferences, news feed, newsletter opt-in, trusted device, chat.
+// The signed-in user: profile, preferences, news feed, newsletter opt-in, trusted device, passkeys, chat.
 import { Router } from 'express';
 import { COOKIES } from '../cookies.js';
-import { fail, clientIp, str } from '../http.js';
+import { fail, clientIp, str, userAgent, deviceLabel } from '../http.js';
 import { sha256 } from '../security/crypto.js';
 
 export function meRoutes(ctx) {
-  const { db, settings, users, apps, news, sessions, audit, guards, limit } = ctx;
+  const { db, settings, users, apps, news, sessions, audit, guards, limit, passkeys } = ctx;
   const r = Router();
   r.use(guards.requireUser);
 
@@ -15,6 +15,7 @@ export function meRoutes(ctx) {
     res.json({
       user: users.publicView(req.user),
       session: { method: req.session.method, startedAt: req.session.created_at, elevated: sessions.isElevated(req.session), trustedDevice: trusted },
+      passkeys: passkeys.forUser(req.user.id).map(passkeys.publicView),
       apps: apps.visibleTo(req.user).map((a) => ({ id: a.id, name: a.name, description: a.description, icon: a.icon, kind: a.kind, url: a.url, adminOnly: !a.roles.includes('user') })),
       site: { name: settings.site().name },
       messages: apps.byId('messages')?.roles.includes(req.user.role) ? { on: !!req.user.messages_on, unread: ctx.messages.unread(req.user.id) } : null,
@@ -42,6 +43,49 @@ export function meRoutes(ctx) {
     res.clearCookie(COOKIES.device, { path: '/' });
     audit.log('device.forgotten', {}, { actor: req.user.username, ip: clientIp(req) });
     res.json({ ok: true });
+  });
+
+  // ---- passkeys ----
+  // Adding one needs a recent proof that it's really this person (a sign-in or a code in the last few
+  // minutes), so someone who finds an unlocked computer can't quietly add their own.
+  const FRESH_MS = 10 * 60e3;
+  const fresh = (s) => sessions.isElevated(s) || Date.now() - s.created_at < FRESH_MS;
+  const pkList = (req) => {
+    const list = passkeys.forUser(req.user.id);
+    // The ids and handle let the browser tell the password manager which of its passkeys still work here.
+    return { passkeys: list.map(passkeys.publicView), rpId: passkeys.rp().rpID, userHandle: passkeys.userHandle(req.user), credentialIds: list.map((p) => p.credential_id) };
+  };
+  const pkName = (v) => str(v, 60).replace(/[\u0000-\u001f]/g, '');
+
+  r.get('/me/passkeys', (req, res) => res.json({ ...pkList(req), fresh: fresh(req.session) }));
+
+  r.post('/me/passkeys/options', limit('passkey', 30, 60e3), async (req, res) => {
+    if (!fresh(req.session)) fail(403, 'verify_required', 'Enter your authenticator code first.', { passkeys: passkeys.count(req.user.id) });
+    res.json(await passkeys.registrationOptions(req.user, `register:${req.session.id}`));
+  });
+
+  r.post('/me/passkeys', limit('passkey', 30, 60e3), async (req, res) => {
+    const name = pkName(req.body?.name) || null;
+    const ua = userAgent(req);
+    const pk = await passkeys.register(req.user, `register:${req.session.id}`, req.body?.response, { name });
+    // No name of its own (an unknown password manager or a security key)? Call it after this browser: "Safari on iOS".
+    if (!name && pk.name === 'Passkey' && deviceLabel(ua) !== 'Browser on unknown OS') passkeys.rename(req.user.id, pk.id, deviceLabel(ua));
+    audit.log('passkey.added', { name: passkeys.get(req.user.id, pk.id).name, synced: !!pk.backed_up }, { actor: req.user.username, ip: clientIp(req) });
+    res.json({ added: passkeys.publicView(passkeys.get(req.user.id, pk.id)), ...pkList(req) });
+  });
+
+  r.patch('/me/passkeys/:id', (req, res) => {
+    const name = pkName(req.body?.name);
+    if (!name) fail(400, 'invalid', 'Give the passkey a name.');
+    if (!passkeys.rename(req.user.id, req.params.id, name)) fail(404, 'not_found', 'That passkey isn’t on your account.');
+    res.json(pkList(req));
+  });
+
+  r.delete('/me/passkeys/:id', (req, res) => {
+    const pk = passkeys.get(req.user.id, req.params.id);
+    if (!pk || !passkeys.remove(req.user.id, pk.id)) fail(404, 'not_found', 'That passkey isn’t on your account.');
+    audit.log('passkey.removed', { name: pk.name }, { actor: req.user.username, ip: clientIp(req) });
+    res.json(pkList(req));
   });
 
   r.get('/news', (req, res) => res.json({ items: news.forUser(req.user.id) }));
