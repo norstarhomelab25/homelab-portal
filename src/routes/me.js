@@ -25,6 +25,15 @@ export function meRoutes(ctx) {
 
   r.post('/session/ping', (req, res) => res.json({ ok: true }));   // presence heartbeat from open portal pages
 
+  // The launcher's tour: its steps, and the videos an administrator uploaded for them.
+  r.get('/tour', (req, res) => res.json({ steps: ctx.tour.list().map(({ id, title, video }) => ({ id, title, video: video ? { url: video.url, type: video.type } : null })) }));
+  r.get('/tour/videos/:id', (req, res, next) => {
+    const v = ctx.tour.video(req.params.id);
+    if (!v) fail(404, 'not_found', 'That step has no video yet.');
+    res.set('Cache-Control', 'private, max-age=86400');   // the address changes with every upload
+    res.sendFile(v.path, { cacheControl: false, headers: { 'Content-Type': v.type } }, (err) => { if (err && !res.headersSent) next(err); });
+  });
+
   r.put('/me/prefs', (req, res) => {
     const prefs = { h24: !!req.body.h24, motion: !!req.body.motion, newTab: req.body.newTab !== false };   // new tab is on unless turned off
     users.update(req.user.id, { prefs: JSON.stringify(prefs) });

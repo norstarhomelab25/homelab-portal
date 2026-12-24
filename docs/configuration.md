@@ -12,6 +12,10 @@
 | `TRUST_PROXY` | `loopback, linklocal, uniquelocal` | Which proxies may set `X-Forwarded-*` headers (Express `trust proxy` syntax). |
 | `DEMO_HOST` | *(empty)* | Host name that shows the public demo instead of the portal, e.g. `demo.example.com`. See "Public demo" in the README. |
 | `COOKIE_INSECURE` | `false` | Lets cookies work over plain http. Only for trying things on a LAN. |
+| `UPDATE_URL` | *(empty)* | Where the updater container listens, normally `http://updater:8080`. Turns on **Update now** in the admin console. See [updating.md](updating.md). |
+| `UPDATE_TOKEN` | *(empty)* | The shared secret between the portal and the updater (the updater's `WATCHTOWER_HTTP_API_TOKEN`). |
+| `PORTAL_REVISION`, `PORTAL_REPOSITORY` | *(set in the image)* | The commit and GitHub repository the image was built from, filled in by the GitHub workflow. Used by **Check for updates**. Leave them alone. |
+| `GITHUB_API_URL` | `https://api.github.com` | Where **Check for updates** asks. Only for tests. |
 | `NODE_ENV` | `production` | `development` allows `localhost` portal addresses in the wizard. `test` is for the test suite. |
 
 ## Settings (admin console → Settings, owner only)

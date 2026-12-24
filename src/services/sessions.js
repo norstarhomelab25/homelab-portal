@@ -44,6 +44,16 @@ export function createSessions(db, settings) {
     end(id, reason = 'signout') { remember(id, reason); db.run('DELETE FROM sessions WHERE id = ?', id); },
     endForUser(userId, reason = 'revoked') {
       for (const s of db.all('SELECT id FROM sessions WHERE user_id = ?', userId)) svc.end(s.id, reason);
+      const u = db.get('SELECT username FROM users WHERE id = ?', userId);
+      if (u) svc.endAppSignIns(u.username);
+    },
+    /** Ends someone's single sign-on in every app: refresh and access tokens stop working, so apps that renew
+     *  sign-ins on their own (phone apps, TVs) have to send the person through the portal again. */
+    endAppSignIns(username) {
+      for (const g of db.all("SELECT id FROM oidc_store WHERE model = 'Grant' AND json_extract(payload, '$.accountId') = ?", username)) {
+        db.run("DELETE FROM oidc_store WHERE grant_id = ? OR (model = 'Grant' AND id = ?)", g.id, g.id);
+      }
+      db.run("DELETE FROM oidc_store WHERE model = 'Session' AND json_extract(payload, '$.accountId') = ?", username);
     },
     list: () => db.all('SELECT s.*, u.username FROM sessions s JOIN users u ON u.id = s.user_id ORDER BY s.created_at DESC'),
     sweep() {

@@ -7,6 +7,8 @@
 # 5. Save the Caddyfile the wizard gives you next to this file, then:
 #    docker compose --profile caddy up -d
 # 6. Once you can sign in through https://your-domain, remove the "ports" lines from the portal.
+# 7. Optional: to update from the admin console's "Update now" button, use the published image (below),
+#    set UPDATE_TOKEN in .env, and: docker compose --profile updater up -d     (docs/updating.md)
 
 services:
   portal:
@@ -20,6 +22,22 @@ services:
       - "3000:3000"                 # only for the setup wizard on your LAN
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the portal reach Proton Mail Bridge on the host
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"   # the updater may update this container, and only this one
+
+  # Optional: installs new versions when an admin clicks "Update now" (docs/updating.md). It never updates
+  # anything on its own, only containers labelled as above, and it isn't reachable from outside this stack.
+  updater:
+    image: nickfedor/watchtower
+    profiles: ["updater"]
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_HTTP_API_ENDPOINTS: update       # update only when the portal asks
+      WATCHTOWER_HTTP_API_TOKEN: ${UPDATE_TOKEN:-}
+      WATCHTOWER_LABEL_ENABLE: "true"             # only the containers labelled for it
+      WATCHTOWER_CLEANUP: "true"                  # remove the old image afterwards
 
   caddy:
     image: caddy:2

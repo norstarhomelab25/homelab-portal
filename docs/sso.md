@@ -5,7 +5,9 @@ The portal is an OpenID Connect provider. Apps that support "Sign in with OpenID
 **Discovery address:** `https://<your portal>/oidc/.well-known/openid-configuration`
 **Issuer:** `https://<your portal>/oidc`
 
-Apps added from a preset already have a client ID, secret and redirect addresses. As the owner, open the admin console → **Applications** → **Show details** next to the app.
+Apps added from a preset already have a client ID, secret and redirect addresses. As the owner, open the admin console → **Applications** → **Details…** in the app's **Single sign-on** column.
+
+This page covers Nextcloud, Immich and Jellyfin. To connect any other app, or your own, see [connect-apps.md](connect-apps.md).
 
 ## What apps receive
 
@@ -20,7 +22,7 @@ Apps added from a preset already have a client ID, secret and redirect addresses
 
 Claims are included in the ID token and from the userinfo endpoint. Apps get the claims for the scopes they ask for, so ask for `quota` and `groups` if you want those.
 
-Clients authenticate to the token endpoint with **client_secret_post** (client ID and secret in the request body).
+Apps can send their client secret to the token endpoint either way, **client_secret_post** (in the request body) or **client_secret_basic** (HTTP Basic), so if an app asks, either is fine.
 
 A person whose role doesn't include an app is refused at sign-on, not only at the gateway. And after someone signs out of the portal, apps can't quietly sign them in again.
 

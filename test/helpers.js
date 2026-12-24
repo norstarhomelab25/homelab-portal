@@ -33,12 +33,13 @@ export function client(base, { publicOrigin } = {}) {
     return url.startsWith('/') ? base + url : url;
   };
   const isLocal = (url) => url.startsWith(base) || url.startsWith(httpsBase) || (publicOrigin && url.startsWith(publicOrigin));
-  async function req(method, url, { body, form, headers = {} } = {}) {
+  async function req(method, url, { body, form, raw, headers = {} } = {}) {
     const h = { 'x-requested-with': 'portal', 'x-forwarded-proto': 'https', ...headers };
     if (jar.size) h.cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
     let payload;
     if (body !== undefined) { h['content-type'] = 'application/json'; payload = JSON.stringify(body); }
     if (form) { h['content-type'] = 'application/x-www-form-urlencoded'; payload = new URLSearchParams(form).toString(); }
+    if (raw !== undefined) payload = raw;   // sent as is, with the content-type from headers
     const res = await fetch(local(url), { method, headers: h, body: payload, redirect: 'manual' });
     for (const sc of res.headers.getSetCookie()) {
       const [pair, ...attrs] = sc.split(';');
@@ -52,6 +53,7 @@ export function client(base, { publicOrigin } = {}) {
   }
   return {
     jar, req,
+    cookieHeader: () => [...jar].map(([k, v]) => `${k}=${v}`).join('; '),
     get: (u, o) => req('GET', u, o),
     post: (u, body, o) => req('POST', u, { ...o, body }),
     put: (u, body, o) => req('PUT', u, { ...o, body }),

@@ -116,6 +116,10 @@ The OpenID Connect provider is [oidc-provider](https://github.com/panva/node-oid
 
 An app can only reuse a single sign-on session while the portal session behind it is still alive. After signing out of the portal, apps have to send the person back through a full portal sign-in. People whose role doesn't include an app are refused at the SSO step as well as at the gateway.
 
+Only the owner can turn on single sign-on for an app, see its secret or make a new one, since it hands the app people's names and email addresses. Redirect addresses must match exactly, use `https://` (plain `http://` only to the same computer: `localhost`, `127.0.0.1`, `[::1]`), and can't contain `#`, `*` or a user name. App links like `com.example.app:/callback` are only accepted for apps without a secret. Apps without a secret (phone, desktop and in-browser apps) must use PKCE. When one comes back through an app link or a loopback address, which another app on the same device could claim, the person is asked "Sign in to <app>?" first. Refresh tokens need `offline_access` with `prompt=consent`, and last at most 14 days from sign-in.
+
+The person's access is checked again whenever an app renews a sign-in or asks for their details. A role change, a lock, ending their sessions or deleting their account stops apps' tokens, not only new sign-ins. Signing out of one browser doesn't: it would sign their TV and phone apps out too.
+
 ### Requests from the browser
 
 - **CSRF:** every state-changing API call must carry an `X-Requested-With: portal` header (which other sites can't send without a CORS preflight the portal never allows) and, if the browser sends an `Origin`, it must be the portal's own.
@@ -145,15 +149,26 @@ Message text is encrypted in the database with the same AES-256-GCM key, so a co
 - [ ] Run it behind Caddy (or another proxy) with HTTPS. Sign in through `https://`, never the LAN port.
 - [ ] After setup, remove the `3000:3000` port mapping so the portal is only reachable through the proxy.
 - [ ] Make sure your apps' own ports aren't reachable from the internet, only through Caddy. If an app trusts the `Remote-User` header, it must not be reachable any other way, or that header could be forged.
+- [ ] Give each app its own single sign-on client, and keep client secrets out of anything that ships to browsers or phones. Turn off sign-on (or remove the app) for apps you stop using.
 - [ ] Keep Ollama, Guacamole and the like LAN-only. Ollama has no login of its own.
 - [ ] Back up `data/` (database and key together) and keep the backup somewhere safe.
 - [ ] Set up SPF, DKIM and DMARC for your sending domain (see [docs/sms-and-email.md](docs/sms-and-email.md)).
 - [ ] Keep the portal, Caddy and your apps updated.
 - [ ] Glance at the audit log now and then, especially failed sign-ins and lockouts.
 
+### Tour videos
+
+Admins can upload one video per tour step, up to 1 GB each. Any signed-in person can watch them (they're for teaching people the portal), and nobody who isn't signed in can. The portal checks each file's first bytes as well as its type, so only real MP4, WebM and QuickTime files are kept, and it always serves them with their video type, which browsers won't run as a page.
+
+### Updates
+
+**Check for updates** sends GitHub's public API the repository name and two commit IDs, and nothing else. **Update now** is for the owner only, behind admin verification, and logged.
+
+The optional updater container has the Docker socket, which gives it full control of Docker on the host. That's why it's a separate container and not part of the portal: the portal, the part that faces the internet, never has the socket. The updater has no published port, so only containers in the same stack can reach it; it acts only on a request carrying `UPDATE_TOKEN`; with its HTTP API on it never updates on a schedule; and `WATCHTOWER_LABEL_ENABLE` limits it to the containers labelled for it, which is only the portal. Keep it that way: don't publish its port or label other containers unless you mean to. What it installs is whatever the image tag (normally `latest`) points to, so the protections on the image's repository and its GitHub workflow are what decide what runs.
+
 ## Known limitations
 
-- **No passkeys yet.** They're on the roadmap.
+- **Passkeys don't work inside the phone apps yet.** People sign in there with their password and codes.
 - **SMS is the weakest factor.** That's why it's only ever extra, on top of a password and TOTP.
 - **Admin-unlock lockout can be abused** to lock someone out (see Lockout). Cooldown mode avoids that.
 - **"web" protection lets native-app paths through.** Those requests are protected by each app's own login, not by the portal.

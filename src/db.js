@@ -195,6 +195,11 @@ const MIGRATIONS = [
      challenge  TEXT NOT NULL,
      expires_at INTEGER NOT NULL
    );`,
+
+  // 0.3: single sign-on for any app. A "public" app (phone, desktop or in-browser) has no secret and must use PKCE.
+  // An app can sign people in without a tile on the launcher.
+  `ALTER TABLE apps ADD COLUMN oidc_public INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE apps ADD COLUMN on_launcher INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 export function openDatabase(dataDir) {

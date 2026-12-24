@@ -17,6 +17,13 @@ RUN addgroup -S portal && adduser -S -G portal portal \
  && mkdir -p /data && chown portal:portal /data \
  && chmod +x /app/src/cli.js && ln -s /app/src/cli.js /usr/local/bin/homelab-portal
 
+# Which commit this image was built from and where, for the admin console's "Check for updates".
+# .github/workflows/docker.yml fills them in; a local build leaves them empty.
+ARG PORTAL_REVISION=""
+ARG PORTAL_REPOSITORY=""
+ENV PORTAL_REVISION=$PORTAL_REVISION \
+    PORTAL_REPOSITORY=$PORTAL_REPOSITORY
+
 USER portal
 VOLUME /data
 EXPOSE 3000

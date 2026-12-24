@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
 function loadOrCreateKey(dataDir) {
   const file = path.join(dataDir, 'secret.key');
   fs.mkdirSync(dataDir, { recursive: true });
@@ -34,6 +36,14 @@ export function loadConfig(env = process.env) {
     portalUpstream: env.PORTAL_UPSTREAM || 'portal:3000',
     // Host name that serves the public, in-browser demo instead of the portal (e.g. demo.example.com).
     demoHost: demoHost(env.DEMO_HOST),
+    // Which build this is, baked into the published image (Dockerfile build args), for "Check for updates".
+    version: VERSION,
+    revision: /^[0-9a-f]{7,40}$/.test(env.PORTAL_REVISION || '') ? env.PORTAL_REVISION : null,
+    repository: /^[\w.-]+\/[\w.-]+$/.test(env.PORTAL_REPOSITORY || '') ? env.PORTAL_REPOSITORY : null,
+    githubApi: String(env.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
+    // The updater container that pulls the new image and restarts the portal (docs/updating.md).
+    updateUrl: String(env.UPDATE_URL || '').trim().replace(/\/$/, '') || null,
+    updateToken: String(env.UPDATE_TOKEN || '').trim() || null,
     quiet: env.QUIET === 'true',
     strictLimits: env.STRICT_LIMITS === 'true',
   };

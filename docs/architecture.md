@@ -8,6 +8,7 @@
 | **Portal** (this project) | One Node.js process: the web UI, the JSON API, the gateway check Caddy calls, and the OpenID Connect provider. Stores everything in one SQLite file. |
 | **Your apps** | Nextcloud, Immich, Jellyfin and so on. Caddy proxies to them directly; the portal is never in their data path. |
 | **VoIP.ms / SMTP** | Optional. Send text codes and emails. |
+| **Updater** | Optional. [Watchtower](https://watchtower.nickfedor.com/) in the same stack, with the Docker socket. It replaces the portal's container with the newest image when the portal asks it to (an owner clicked **Update now**), and does nothing otherwise. See [updating.md](updating.md). |
 
 ## Requests
 
@@ -58,7 +59,9 @@ Nextcloud ── redirect ──► /oidc/auth?client_id=…            (oidc-pr
 Nextcloud ── POST /oidc/token ──► ID token with username, email, groups, quota
 ```
 
-A custom check in the login prompt makes oidc-provider re-run the interaction whenever the portal session has ended or belongs to someone else.
+A custom check in the login prompt makes oidc-provider re-run the interaction whenever the portal session has ended or belongs to someone else, or the person's role no longer includes the app.
+
+Every app with single sign-on turned on is a client, built from its row in `apps`: a "website or server app" gets a sealed client secret, and a "phone, desktop or in-browser app" gets none and must use PKCE. The provider is rebuilt whenever the owner changes an app (`ctx.startOidc()`); its state lives in `oidc_store`, so nothing in flight is lost. There's no consent screen, except that apps coming back through an app link or a loopback address (application type `native`) ask the person "Sign in to <app>?". `findAccount` checks the person's role against the app on every token refresh and userinfo request too, and ending someone's sessions deletes their grants in `oidc_store`, so apps' refresh tokens stop working. The steps for apps and developers are in [connect-apps.md](connect-apps.md).
 
 ## Data
 
@@ -73,13 +76,19 @@ One SQLite database, `data/portal.db`. Main tables:
 | `passkeys` | Public keys of people's passkeys, with name, provider, sign counter and last use |
 | `passkey_challenges` | Outstanding passkey challenges, each usable once |
 | `invites`, `signups` | Sign-up codes and in-progress sign-ups |
-| `apps` | Launcher tiles, gateway settings, OIDC clients (sealed secrets) |
+| `apps` | Launcher tiles (`on_launcher`), gateway settings, OIDC clients: client ID, sealed secret, redirect URIs, and `oidc_public` for apps without a secret |
 | `news`, `news_reads`, `outbox` | The news feed, who read what, sent newsletters |
 | `audit` | Who did what, when, from where |
-| `settings` | Site, security, quotas, chat, and sealed SMS / email / OIDC-key settings |
+| `settings` | Site, security, quotas, chat, and sealed SMS / email / OIDC-key settings; also the tour videos' details, pending actions put aside, the Caddyfile last applied, and the build that's running |
 | `oidc_store` | oidc-provider's grants, codes, tokens and sessions |
 
 "Sealed" means AES-256-GCM with the key from `SECRET_KEY` or `data/secret.key`.
+
+Tour videos are files in `data/tour/`, one per step, named after the step. An upload is written to a temporary file there, checked (size, type, the first bytes really being MP4, WebM or QuickTime), then renamed into place, so a failed upload never replaces a good video.
+
+### Updates
+
+The GitHub workflow builds the image with the commit it came from (`PORTAL_REVISION`) and the repository (`PORTAL_REPOSITORY`). **Check for updates** asks GitHub's public API for the newest successful run of the Docker workflow on `main`, and compares its commit with the running one to list what's changed. The answer is kept for half an hour. **Update now** sends `POST /v1/update` to the updater with the shared token; the updater pulls the image, and if it's new, stops the portal and starts a new container with the same settings. When the portal starts as a different build, it writes `portal.updated` to the audit log. The admin console polls until the build changes, then reloads.
 
 ## Code layout
 
@@ -93,9 +102,12 @@ src/
   cookies.js, http.js
   security/          crypto helpers, scrypt passwords, TOTP, rate limiting
   services/          settings, users, sessions, messaging, apps (+ Caddyfile), news, audit, validation,
-                     starters (accounts an admin started), messages (Messages app), passkeys
+                     starters (accounts an admin started), messages (Messages app), passkeys,
+                     tour (launcher tour videos), updates (Check for updates / Update now)
   routes/            auth, signup, me, messages, admin, setup, gateway, guards
-  oidc/provider.js   OpenID Connect provider
+  oidc/provider.js   OpenID Connect provider, and its sign-in and sign-out pages
+examples/
+  sign-in-with-the-portal/   a dependency-free website that signs people in with the portal
 public/
   index.html         the single page (background art + app container)
   assets/css/        theme

@@ -19,6 +19,8 @@ import { createNews } from './services/news.js';
 import { createStarters } from './services/starters.js';
 import { createMessages } from './services/messages.js';
 import { createPasskeys } from './services/passkeys.js';
+import { createTour } from './services/tour.js';
+import { createUpdates } from './services/updates.js';
 import { createGuards } from './routes/guards.js';
 import { authRoutes } from './routes/auth.js';
 import { signupRoutes } from './routes/signup.js';
@@ -72,6 +74,8 @@ export function createContext(config, { log = console } = {}) {
   ctx.starters = createStarters(db);
   ctx.messages = createMessages(db, sealer);
   ctx.passkeys = createPasskeys(db, settings);
+  ctx.tour = createTour(settings, config.dataDir);
+  ctx.updates = createUpdates(config, { settings, log });
   // Installs from before Messages existed get its tile once; removing it in the admin console then sticks.
   if (settings.site().setupComplete && !settings.get('builtinMessages')) { ctx.apps.addBuiltin('messages'); settings.set('builtinMessages', true); }
   ctx.guards = createGuards(ctx);
@@ -105,6 +109,7 @@ export function createApp(ctx) {
   // Single sign-on. Mounted once setup has given the portal its address.
   app.use('/oidc', (req, res, next) => (ctx.oidc ? ctx.oidc.callback(req, res) : next(new HttpError(404, 'not_found', 'Single sign-on isn’t ready until setup is finished.'))));
   app.get('/oidc-interaction/:uid', (req, res, next) => (ctx.oidc ? ctx.oidc.interaction(req, res, next) : next()));
+  app.post('/oidc-interaction/:uid', express.urlencoded({ extended: false, limit: '2kb' }), (req, res, next) => (ctx.oidc ? ctx.oidc.confirm(req, res, next) : next()));
 
   app.use('/api', express.json({ limit: '200kb' }));
   // CSRF: state-changing API calls must come from our own pages (custom header + same-origin check).

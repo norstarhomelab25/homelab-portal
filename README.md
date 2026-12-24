@@ -8,12 +8,13 @@ A private, invite-only front door for a home server. People sign in once, with a
 
 - **One careful sign-in.** Password, then a 6-digit text code the first time someone uses a device, then a TOTP code from any authenticator app. Devices can be remembered so the text step is skipped next time.
 - **Passkeys.** Once signed in, people can add a passkey from their account menu and from then on sign in with their face, fingerprint or device PIN: no password, no codes. Passkeys only work on the portal's own address, so a look-alike site can't collect them. The password and authenticator stay as the backup.
-- **A launcher.** A home screen of app tiles with a news feed, the person's quotas and AI credits, and their preferences.
+- **A launcher.** A home screen of app tiles with a news feed, the person's quotas and AI credits, and their preferences. **Take a tour** in its bottom corner walks new people through the basics (opening an app, their menu, passkeys, news, Messages, signing out), with a short video for each step that an admin records and uploads.
 - **A gateway for your apps.** Caddy asks the portal "is this person signed in?" before passing a request to Nextcloud, Immich, Jellyfin or anything else. Paths that phone and desktop apps need can be let through.
-- **Single sign-on.** A built-in OpenID Connect provider (using the certified [oidc-provider](https://github.com/panva/node-oidc-provider) library) signs people into Nextcloud, Immich, Jellyfin and others with their portal account, and passes storage quotas along.
+- **Single sign-on for any app.** A built-in OpenID Connect provider (using the certified [oidc-provider](https://github.com/panva/node-oidc-provider) library) signs people into Nextcloud, Immich, Jellyfin and any other app that supports OpenID Connect, with their portal account. The owner connects an app in the admin console and pastes the client ID and secret into it. Your own websites, phone apps and scripts can use it too: [docs/connect-apps.md](docs/connect-apps.md) explains how it works and how to add it, with a small example app.
 - **Invite-only accounts.** An admin makes a short-lived sign-up code. The new person fills in their details while an admin approves them, then sets up their authenticator and confirms their email. Or an admin starts the account with just a username and a temporary password, and the person signs in with those once to add their details, choose their own password and set up their authenticator.
 - **Messages.** Private one-to-one chat between people who have it turned on, either themselves or by an admin. Admins can switch it on or off for someone but can't read anyone's messages.
-- **An admin console.** Users, approvals, sign-up codes, apps, sessions, an audit log with CSV export, and settings. Admin pages ask for a fresh authenticator code or passkey every 15 minutes.
+- **An admin console.** Users, approvals, sign-up codes, apps, sessions, an audit log with CSV export, and settings. Admin pages ask for a fresh authenticator code or passkey every 15 minutes. Its first tab, **Pending actions**, lists what needs doing (sign-ups to approve, people locked out, an update to install, settings left half done), each with a button that does it, and is where the tour videos are uploaded.
+- **One-click updates.** The owner can check for a new version and install it from the admin console, once a small updater container is added next to the portal ([docs/updating.md](docs/updating.md)).
 - **News.** A News Sender for emailing the newsletter, which also posts to the bell on everyone's launcher.
 - **Local AI chat** through Ollama, with monthly credits per person.
 - **A setup wizard** that walks through your domain, apps, owner account, text messages and email, then hands you a ready-made Caddyfile.
@@ -67,6 +68,7 @@ The portal never sits in the data path for your apps. Caddy proxies app traffic 
 
 ## Connecting your apps
 
+- [docs/connect-apps.md](docs/connect-apps.md): letting any app, or your own, sign people in with their portal account. How it works, what to copy where, recipes for Grafana, Portainer, Gitea and Audiobookshelf, and a guide for developers.
 - [docs/sso.md](docs/sso.md): signing in to Nextcloud, Immich, Jellyfin and Guacamole with portal accounts.
 - [docs/reverse-proxy.md](docs/reverse-proxy.md): the generated Caddyfile, the three protection levels, and Traefik and nginx examples.
 - [docs/sms-and-email.md](docs/sms-and-email.md): VoIP.ms, webhooks, Proton Mail and deliverability.
@@ -111,7 +113,7 @@ With Portainer, open the portal's container, choose **Console**, pick `/bin/sh` 
 
 ## Backups and updates
 
-Everything lives in `./data`: the SQLite database (`portal.db`) and the encryption key (`secret.key`, unless you set `SECRET_KEY` in `.env`). Back up both together; the database's secrets can't be read without the key.
+Everything lives in `./data`: the SQLite database (`portal.db`), the encryption key (`secret.key`, unless you set `SECRET_KEY` in `.env`) and the tour videos (`tour/`). Back up both together; the database's secrets can't be read without the key.
 
 To update, use the ready-made image. Every push to `main` is tested and published to GitHub's container registry by `.github/workflows/docker.yml`. Use it instead of building:
 
@@ -129,12 +131,15 @@ docker compose up -d
 
 In Portainer: open the stack, click **Update the stack**, turn on **Re-pull image**, and click **Update**. To build it yourself instead, run `git pull`, `docker compose build portal` and `docker compose up -d`.
 
+Or add the small updater container, and the admin console's **Update now** button does it for you: [docs/updating.md](docs/updating.md) walks you through it.
+
 The database upgrades itself on start, and your data in `./data` (or the volume) is kept. Browsers pick up the new version the next time a portal page loads: the page points at scripts and styles under an address that changes with every release, so nobody has to clear their cache.
 
 ## More
 
 - [docs/configuration.md](docs/configuration.md): environment variables and every setting.
 - [docs/sharing.md](docs/sharing.md): sharing a Nextcloud folder or Immich photos between two people.
+- [docs/updating.md](docs/updating.md): updating from the admin console.
 - [docs/development.md](docs/development.md): running it locally, tests, and how the code is organised.
 - [SECURITY.md](SECURITY.md): the security model, and how to report a problem.
 - [CONTRIBUTING.md](CONTRIBUTING.md)
