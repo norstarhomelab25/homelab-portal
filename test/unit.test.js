@@ -74,6 +74,9 @@ test('Caddyfile protects apps and lets native-app paths through', () => {
   assert.match(out, /@web path \/ \/web \/web\/\*/);
   assert.match(out, /wiki\.example\.com \{\n\tforward_auth portal:3000 \{\n\t\turi \/api\/gateway\/verify/);
   assert.equal(out.match(/cloud\.example\.com \{/g).length, 1);
+  // Calendar and contacts discovery is answered by Caddy (Nextcloud's own redirect behind a proxy says http://).
+  assert.match(out, /cloud\.example\.com \{\n\tredir \/\.well-known\/caldav \/remote\.php\/dav\/ 301\n\tredir \/\.well-known\/carddav \/remote\.php\/dav\/ 301\n\t@native/);
+  assert.doesNotMatch(out, /jellyfin\.example\.com \{\n\tredir/);
 });
 
 test('sessions from the phone apps are labelled as the app', () => {

@@ -2,6 +2,7 @@ import { $, $$, esc, api, ApiError, go, on, every, later, sleep, svg, EMBLEM, bu
   passkeysWork, passkeyCreate, passkeyProblem, passkeysAccepted } from '../core.js';
 import { site } from '../site.js';
 import { openMessages } from './messages.js';
+import { openTour } from './tour.js';
 
 // Inside the phone app there are no tabs: apps open in the same view and its bar brings you back.
 const IN_APP = /HomelabPortalApp\//.test(navigator.userAgent);
@@ -44,7 +45,7 @@ export async function viewLaunch() {
         <div class="dots" id="dots" role="tablist" aria-label="App pages"></div>
       </main>
       <footer class="footbar">
-        <div class="foot-left"><a class="lnk" href="/about">About</a><span aria-hidden="true">·</span><span id="sesinfo"></span></div>
+        <div class="foot-left"><a class="lnk" href="/about">About</a><span aria-hidden="true">·</span><button class="tourbtn" id="tourbtn" type="button">${svg('play')}Take a tour</button></div>
         <div class="clock" id="clock"></div>
       </footer>
     </div>`;
@@ -311,7 +312,6 @@ export async function viewLaunch() {
     const fg = $('#forget');
     if (fg) fg.onclick = async (e) => { await busy(e.currentTarget, 'Forgetting…', 450, () => api('POST', '/api/me/forget-device', {})); me.session.trustedDevice = false; renderMenu(); };
     $('#signout').onclick = async (e) => { await busy(e.currentTarget, 'Signing out…', 600, () => api('POST', '/api/auth/logout', {}).catch(() => {})); go('/?bye=1'); };
-    $('#sesinfo').textContent = `${ROLE[u.role]} · signed in at ${new Date(me.session.startedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: !u.prefs.h24 })}`;
   }
 
   // ---------- news bell ----------
@@ -372,4 +372,10 @@ export async function viewLaunch() {
   on(document, 'visibilitychange', () => { if (!document.hidden) checkMessages(); });
 
   renderMenu(); renderBell(); renderGrid(); loadNews();
+
+  // ---------- tour ----------
+  $('#tourbtn').onclick = (e) => {
+    if (menuOpen || bellOpen) { menuOpen = bellOpen = false; renderMenu(); renderBell(); }
+    openTour(me, { fromEl: e.currentTarget, passkeys: passkeysWork() });
+  };
 }

@@ -3,7 +3,12 @@ import { $, $$, esc, api, ApiError, go, on, every, ask, bindSubmit, copyText, RO
 import { site } from '../site.js';
 import { endedSession, heartbeat } from './launcher.js';
 
-let TAB = 'users', USER_Q = '', LOG_Q = '', NEWCODE = null, NEWSTARTER = null;   // NEWSTARTER: a temporary password, shown once
+let TAB = 'actions', USER_Q = '', LOG_Q = '', NEWCODE = null, NEWSTARTER = null;   // NEWSTARTER: a temporary password, shown once
+let SSO_OPEN = null;   // the app whose single sign-on panel is open in Applications
+let UPLOADS = {};       // tour videos on their way up, by step: { xhr, pct }
+let UPDATING = null;    // an update in progress: { from, at, note }
+// A random token to offer while the updater isn't set up (made here, in the browser; the portal never stores it).
+const NEW_TOKEN = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const utc = (t) => new Date(t).toISOString().replace('T', ' ').slice(0, 19);
 const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 // Phone-app web views can't print, so the print button is left out there.
@@ -181,11 +186,11 @@ export async function viewAdmin(_q, mode = 'portal') {
     let ov, data;
     try {
       ov = await load('/api/admin/overview');
-      data = await load({ users: '/api/admin/users', pending: '/api/admin/signups', codes: '/api/admin/invites', apps: '/api/admin/apps', sessions: '/api/admin/sessions', audit: '/api/admin/audit', settings: '/api/admin/settings' }[TAB] || '/api/admin/users');
+      data = await load({ actions: '/api/admin/actions', users: '/api/admin/users', pending: '/api/admin/signups', codes: '/api/admin/invites', apps: '/api/admin/apps', sessions: '/api/admin/sessions', audit: '/api/admin/audit', settings: '/api/admin/settings' }[TAB] || '/api/admin/users');
     } catch { return; }
     const c = ov.counts;
-    const TABS = [['users', 'Users', c.users], ['pending', 'Pending sign-ups', c.pending, c.pending > 0], ['codes', 'Sign-up codes', c.codes], ['apps', 'Applications', c.apps], ['sessions', 'Sessions', c.sessions], ['audit', 'Audit log', null]].concat(owner ? [['settings', 'Settings', null]] : []);
-    const body = { users: usersTab, pending: pendingTab, codes: codesTab, apps: appsTab, sessions: sessionsTab, audit: auditTab, settings: settingsTab }[TAB] || usersTab;
+    const TABS = [['actions', 'Pending actions', c.actions, c.urgent > 0], ['users', 'Users', c.users], ['pending', 'Pending sign-ups', c.pending, c.pending > 0], ['codes', 'Sign-up codes', c.codes], ['apps', 'Applications', c.apps], ['sessions', 'Sessions', c.sessions], ['audit', 'Audit log', null]].concat(owner ? [['settings', 'Settings', null]] : []);
+    const body = { actions: actionsTab, users: usersTab, pending: pendingTab, codes: codesTab, apps: appsTab, sessions: sessionsTab, audit: auditTab, settings: settingsTab }[TAB] || usersTab;
     const y = window.scrollY;
     app().innerHTML = `${hdr(true)}<div class="adm-wrap">
       <div class="adm-title"><h1>${esc(site.name)} administration</h1><span class="meta">Updated ${utc(Date.now())} UTC &middot; <a href="#" data-act="refresh">Refresh</a></span></div>
@@ -199,6 +204,7 @@ export async function viewAdmin(_q, mode = 'portal') {
     bindFilter('uq', 'ut', 'ucount', (q) => { USER_Q = q; });
     bindFilter('lq', 'lt', 'lcount', (q) => { LOG_Q = q; });
     if (TAB === 'apps') bindAddApp();
+    if (TAB === 'actions') bindActions(data);
     if (TAB === 'settings') bindSettings(data);
   }
 
@@ -214,6 +220,117 @@ export async function viewAdmin(_q, mode = 'portal') {
   }
 
   // ---------- tabs ----------
+  // ---------- Pending actions ----------
+  const MB = (n) => (n >= 1024 ** 3 ? `${+(n / 1024 ** 3).toFixed(1)} GB` : `${Math.max(0.1, n / 1024 ** 2).toFixed(1)} MB`);
+  const LEVEL = { now: ['Now', 'st-bad'], soon: ['Soon', 'st-warn'], later: ['When you can', 'st-mute'] };
+  const short = (rev) => (rev ? String(rev).slice(0, 7) : '');
+  function actionsTab({ items, putAside = 0, tour, update }) {
+    const btn = (b, item) => b.tab ? `<button type="button" data-tab="${esc(b.tab)}">${esc(b.label)}</button>`
+      : b.post ? `<button type="button" data-act="actpost" data-url="${esc(b.post)}" data-confirm="${esc(b.confirm || '')}">${esc(b.label)}</button>`
+      : b.scroll ? `<button type="button" data-act="actscroll" data-to="${esc(b.scroll)}">${esc(b.label)}</button>` : '';
+    return `<p class="small" style="margin-top:0">Things that need someone to do something, most pressing first. Items go away by themselves once they’re dealt with.</p>
+      ${items.length ? `<table class="tbl" id="actlist"><thead><tr><th>When</th><th>What needs doing</th><th>Actions</th></tr></thead><tbody>
+        ${items.map((i) => `<tr><td class="nowrap"><span class="${LEVEL[i.level][1]}">${LEVEL[i.level][0]}</span></td>
+          <td><b>${esc(i.title)}</b><br><span class="sub">${esc(i.detail)}</span></td>
+          <td class="nowrap">${i.buttons.map((b) => btn(b, i)).join(' ')}${i.dismissable ? ` <button type="button" data-act="actdismiss" data-id="${esc(i.id)}" title="Hide this until you bring it back">Put aside</button>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : `<p class="st-ok" id="actlist">Nothing needs doing right now.</p>`}
+      ${putAside ? `<p class="small">${putAside} item${putAside === 1 ? '' : 's'} put aside. <a href="#" data-act="actrestore">Show ${putAside === 1 ? 'it' : 'them'} again</a></p>` : ''}
+      ${tourVideos(tour)}
+      ${update ? updatesBox(update) : ''}`;
+  }
+  function tourVideos({ steps, types, maxBytes }) {
+    return `<fieldset id="tourvids"><legend>Tour videos</legend>
+      <p class="small" style="margin-top:0">The launcher’s <b>Take a tour</b> (bottom left) walks people through these steps, with a video for each one you upload. Record your screen doing each step, a minute or less. <b>MP4 plays in every browser</b>; WebM and .mov work in most. Up to ${MB(maxBytes)} each. Everyone who signs in can watch them, so record with a test account rather than your own.</p>
+      <table class="tbl"><thead><tr><th>Step</th><th>Video</th><th>Actions</th></tr></thead><tbody>
+      ${steps.map((st) => { const up = UPLOADS[st.id]; const vid = st.video; return `<tr><td class="nowrap">${esc(st.title)}</td>
+        <td>${up ? `<progress max="100" value="${up.pct}"></progress> <span class="sub" data-pct="${esc(st.id)}">Uploading… ${up.pct}%</span>`
+          : vid ? `<a href="${esc(vid.url)}" target="_blank" rel="noopener">${esc(vid.name)}</a> <span class="sub">${MB(vid.size)} · ${utc(vid.uploadedAt)} by ${esc(vid.by)}</span>`
+          : '<span class="st-mute">None yet</span>'}</td>
+        <td class="nowrap">${up ? `<button type="button" data-act="vidcancel" data-id="${esc(st.id)}">Cancel</button>`
+          : `<button type="button" data-act="vidpick" data-id="${esc(st.id)}">${vid ? 'Replace…' : 'Upload…'}</button>${vid ? ` <button type="button" class="danger" data-act="viddel" data-id="${esc(st.id)}">Remove…</button>` : ''}`}</td></tr>`; }).join('')}
+      </tbody></table>
+      <input type="file" id="vidfile" accept="${esc(types.join(','))},.mp4,.webm,.mov" hidden>
+    </fieldset>`;
+  }
+  function updatesBox({ current, updater, check, started }) {
+    const repo = current.repository;
+    const commit = (rev) => (repo && rev ? `<a href="https://github.com/${esc(repo)}/commit/${esc(rev)}" target="_blank" rel="noopener"><code>${esc(short(rev))}</code></a>` : `<code>${esc(short(rev))}</code>`);
+    let status;
+    if (UPDATING) status = `<p class="st-warn" id="upstatus">${esc(UPDATING.note)}</p>`;
+    else if (!check) status = '<p class="st-mute" id="upstatus">Not checked yet.</p>';
+    else if (check.status === 'current') status = `<p class="st-ok" id="upstatus">Up to date. <span class="sub">Checked ${utc(check.checkedAt)} UTC.</span></p>`;
+    else if (check.status === 'available') {
+      status = `<p class="st-warn" id="upstatus">An update is available${check.behindBy ? `: ${check.behindBy} change${check.behindBy === 1 ? '' : 's'}` : ''}. <span class="sub">Latest ${commit(check.latest.revision)}, checked ${utc(check.checkedAt)} UTC.</span></p>
+        ${check.changes?.length ? `<ul class="changes">${check.changes.map((c) => `<li>${esc(c.message)} <span class="sub">${c.date ? utc(Date.parse(c.date)).slice(0, 10) : ''}</span></li>`).join('')}</ul>` : ''}`;
+    } else status = `<p class="${check.status === 'error' ? 'st-bad' : 'st-mute'}" id="upstatus">${esc(check.message)}</p>`;
+    const recent = started && Date.now() - started.at < 15 * 60e3 && started.from === current.revision && !UPDATING;
+    return `<fieldset id="updates"><legend>Updates</legend>
+      <table class="form">
+        <tr><td>Running</td><td>Version ${esc(current.version || '?')}${current.revision ? `, build ${commit(current.revision)}` : ' <span class="sub">(build unknown)</span>'}${repo ? ` <span class="sub">from ${esc(repo)}</span>` : ''}</td></tr>
+        <tr><td>Status</td><td>${status}${recent ? `<p class="small">An update was started at ${utc(started.at)} UTC but this is still the same build. If it’s been more than a few minutes, check the updater’s log in Portainer.</p>` : ''}</td></tr>
+        <tr><td></td><td><button type="button" data-act="upcheck" ${UPDATING ? 'disabled' : ''}>Check for updates</button>
+          <button type="button" data-act="upgo" ${updater.configured && !UPDATING ? '' : 'disabled'}>Update now…</button></td></tr>
+      </table>
+      ${updater.configured ? '<p class="small">Update now asks the updater container to download the newest version and restart the portal with it. It takes a minute or two; people stay signed in.</p>'
+        : `<p class="small">To update from here, add the small updater container to the portal’s stack: <b>docs/updating.md</b> in the portal’s source walks you through it. Until then, update in Portainer: open the stack, choose <b>Update the stack</b> and turn on <b>Re-pull image</b>.</p>
+           <p class="small">It needs a token, the same one for the portal and the updater (<code>UPDATE_TOKEN</code>). Here’s a random one you can use: <code>${NEW_TOKEN}</code> <button type="button" data-act="copycode" data-code="${NEW_TOKEN}">Copy</button></p>`}
+    </fieldset>`;
+  }
+  function bindActions(data) {
+    const file = $('#vidfile');
+    if (file) file.onchange = () => { const f = file.files[0]; const step = file.dataset.step; file.value = ''; if (f && step) uploadVideo(step, f, data.tour.maxBytes); };
+    // Look for updates in the background when the last look is old (the server keeps it for half an hour).
+    if (data.update && !UPDATING && (!data.update.check || Date.now() - data.update.check.checkedAt > 30 * 60e3) && data.update.current.repository) {
+      api('GET', '/api/admin/update?check=1').then((u) => { if (TAB === 'actions' && (u.check?.status !== data.update.check?.status)) render(); }).catch(() => {});
+    }
+  }
+  function uploadVideo(step, f, maxBytes) {
+    if (f.size > maxBytes) { ask({ title: 'Video too big', msg: `That video is ${MB(f.size)}. The most is ${MB(maxBytes)}. Export it at 1080p or 720p to make it smaller.`, ok: 'OK', cancel: null }); return; }
+    const type = f.type || ({ mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }[f.name.split('.').pop().toLowerCase()] || '');
+    const xhr = new XMLHttpRequest();
+    UPLOADS[step] = { xhr, pct: 0 };
+    xhr.open('PUT', `/api/admin/tour/videos/${encodeURIComponent(step)}`);
+    xhr.setRequestHeader('x-requested-with', 'portal');
+    xhr.setRequestHeader('content-type', type);
+    xhr.setRequestHeader('x-file-name', encodeURIComponent(f.name));
+    xhr.upload.onprogress = (e) => {
+      if (!e.lengthComputable || !UPLOADS[step]) return;
+      UPLOADS[step].pct = Math.floor((e.loaded / e.total) * 100);
+      const el = $(`[data-pct="${step}"]`);
+      if (el) { el.textContent = `Uploading… ${UPLOADS[step].pct}%`; el.previousElementSibling.value = UPLOADS[step].pct; }
+    };
+    xhr.onloadend = async () => {
+      const cancelled = !UPLOADS[step];
+      delete UPLOADS[step];
+      if (cancelled) return render();
+      let body = {}; try { body = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status === 200) return render();
+      if (body.error === 'elevation_required') return gate('Elevated access expired. Enter a new code to continue.');
+      await ask({ title: 'Video not uploaded', msg: body.message || (xhr.status ? `The server answered ${xhr.status}.` : 'The connection dropped. Try again.'), ok: 'OK', cancel: null });
+      render();
+    };
+    xhr.send(f);
+    render();
+  }
+  /** After "Update now": wait for the portal to come back as a different build, then reload. */
+  async function waitForUpdate(from) {
+    const until = Date.now() + 10 * 60e3;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 3000));
+      let u = null;
+      try { u = await api('GET', '/api/admin/update'); } catch (e) {
+        if (e.code === 'elevation_required' || e.status === 401) { UPDATING = null; return location.reload(); }
+        UPDATING.note = 'The portal is restarting with the new version…'; setNote(); continue;   // down while it restarts
+      }
+      if (u.current.revision !== from) { UPDATING.note = `Updated to build ${short(u.current.revision) || 'new'}. Reloading…`; setNote(); await new Promise((r) => setTimeout(r, 1200)); return location.reload(); }
+      UPDATING.note = 'Downloading the new version… The portal restarts when it’s ready.'; setNote();
+    }
+    UPDATING = null;
+    await ask({ title: 'Still the same version', msg: 'The portal didn’t restart within 10 minutes. The updater may not have found a newer image yet (a new version takes a few minutes to build after a change), or it couldn’t download it. Its log in Portainer says why.', ok: 'OK', cancel: null });
+    render();
+  }
+  const setNote = () => { const el = $('#upstatus'); if (el && UPDATING) el.textContent = UPDATING.note; };
+
   function usersTab({ users, starters = [] }) {
     const rows = users.map((u) => {
       const o = [];
@@ -273,35 +390,88 @@ export async function viewAdmin(_q, mode = 'portal') {
       ${invites.map((i) => `<tr class="${i.status === 'active' || i.status === 'in_use' ? '' : 'dim'}"><td><code>${esc(i.code)}</code></td><td>${v(i.createdBy)}</td><td class="nowrap">${utc(i.createdAt)}</td><td class="num nowrap">${i.status === 'active' ? `<span data-exp="${i.expiresAt}" title="${esc(utc(i.expiresAt))} UTC">${timeLeft(i.expiresAt - Date.now())}</span>` : '&ndash;'}</td><td><span class="${cls[i.status]}">${label[i.status]}</span></td><td>${i.status === 'active' ? `<button type="button" class="danger" data-act="revoke" data-code="${esc(i.code)}">Revoke…</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No sign-up codes yet.</div>'}`;
   }
 
-  function appsTab({ apps, issuer, missingBuiltins = [] }) {
+  function appsTab({ apps, issuer, discovery, domain, missingBuiltins = [] }) {
+    const dom = esc(domain || 'example.com');
     const prot = { full: 'Every request', web: 'Web UI only', off: 'Off' };
+    const ssoCell = (a) => {
+      if (a.kind !== 'link') return '&ndash;';
+      if (!a.sso) return owner ? `<span class="st-mute">Off</span> <button type="button" data-act="ssoopen" data-id="${esc(a.id)}">Set up…</button>` : '<span class="st-mute">Off</span>';
+      return `<span class="st-ok">On</span>${a.sso.publicClient ? ' <span class="sub">(no secret)</span>' : ''}${owner ? ` <button type="button" data-act="ssoopen" data-id="${esc(a.id)}">Details…</button>` : ''}`;
+    };
+    const open = owner && SSO_OPEN && apps.find((a) => a.id === SSO_OPEN && a.kind === 'link');
     return `<table class="tbl"><thead><tr><th>Name</th><th>Description</th><th>Type</th><th>Address</th><th>Gateway check</th><th>Visible to</th><th>Single sign-on</th><th>Actions</th></tr></thead><tbody>
-      ${apps.map((a) => `<tr><td>${v(a.name)}</td><td>${v(a.description || '')}</td><td class="nowrap">${a.kind === 'builtin' ? 'Built in' : 'Link'}</td><td>${a.url ? `<code>${esc(a.url)}</code>` : '&ndash;'}${owner && a.upstream ? `<br><span class="sub">&rarr; <code>${esc(a.upstream)}</code></span>` : ''}</td>
-        <td class="nowrap">${a.kind === 'builtin' || !a.upstream ? '&ndash;' : prot[a.protect]}${owner && a.gatewayModes?.length > 1 ? ` <button type="button" data-act="gateway" data-id="${esc(a.id)}" data-cur="${esc(a.protect)}" data-modes="${esc(a.gatewayModes.join(','))}">Change…</button>` : ''}</td><td class="nowrap">${a.adminOnly ? 'Administrators' : 'All users'}</td>
-        <td>${a.sso ? (owner ? `<details><summary>Show details</summary><table class="form"><tr><td>Issuer</td><td><code>${esc(issuer)}</code></td></tr><tr><td>Client ID</td><td><code>${esc(a.sso.clientId)}</code></td></tr><tr><td>Client secret</td><td><code>${esc(a.sso.clientSecret)}</code></td></tr><tr><td>Redirect URIs</td><td>${a.sso.redirectUris.map((u) => `<code>${esc(u)}</code>`).join('<br>')}</td></tr></table></details>` : 'Set up') : '&ndash;'}</td>
-        <td>${a.id === 'admin' ? '' : `<button type="button" class="danger" data-act="delapp" data-id="${esc(a.id)}">Remove…</button>`}</td></tr>`).join('')}
+      ${apps.map((a) => `<tr${open && open.id === a.id ? ' class="sel"' : ''}><td>${v(a.name)}</td><td>${v(a.description || '')}</td><td class="nowrap">${a.kind === 'builtin' ? 'Built in' : 'Link'}</td><td>${a.url ? `<code>${esc(a.url)}</code>` : '&ndash;'}${owner && a.upstream ? `<br><span class="sub">&rarr; <code>${esc(a.upstream)}</code></span>` : ''}</td>
+        <td class="nowrap">${a.kind === 'builtin' || !a.upstream ? '&ndash;' : prot[a.protect]}${owner && a.gatewayModes?.length > 1 ? ` <button type="button" data-act="gateway" data-id="${esc(a.id)}" data-cur="${esc(a.protect)}" data-modes="${esc(a.gatewayModes.join(','))}">Change…</button>` : ''}</td>
+        <td class="nowrap">${a.adminOnly ? 'Administrators' : 'All users'}${a.onLauncher ? '' : '<br><span class="sub">No launcher tile</span>'}${a.kind === 'link' ? ` <button type="button" data-act="visible" data-id="${esc(a.id)}" data-adm="${a.adminOnly}" data-tile="${a.onLauncher}">Change…</button>` : ''}</td>
+        <td class="nowrap">${ssoCell(a)}</td>
+        <td>${a.id === 'admin' || (a.sso && !owner) ? '' : `<button type="button" class="danger" data-act="delapp" data-id="${esc(a.id)}" data-sso="${!!a.sso}">Remove…</button>`}</td></tr>`).join('')}
       </tbody></table>
       ${missingBuiltins.length ? `<p class="small">Removed built-in apps: ${missingBuiltins.map((b) => `${v(b.name)} <button type="button" data-act="restoreapp" data-id="${esc(b.id)}">Put back</button>`).join(' &nbsp; ')}${missingBuiltins.some((b) => b.id === 'messages') ? ' &nbsp;(Messages is off for everyone while it’s removed.)' : ''}</p>` : ''}
+      ${open ? ssoPanel(open, issuer, discovery) : ''}
       <fieldset><legend>Add application</legend>
         <form id="af" novalidate><table class="form">
           <tr><td><label for="af-name">Name</label></td><td><input id="af-name" size="28"></td></tr>
           <tr><td><label for="af-desc">Description</label></td><td><input id="af-desc" size="40"></td></tr>
-          <tr><td><label for="af-url">Address</label></td><td><input id="af-url" size="44" placeholder="https://wiki.${esc(location.hostname)}/"></td></tr>
+          <tr><td><label for="af-url">Address</label></td><td><input id="af-url" size="44" placeholder="https://wiki.${dom}/"></td></tr>
           ${owner ? `<tr><td><label for="af-up">Server address (optional)</label></td><td><input id="af-up" size="24" placeholder="192.168.1.20:3000"> <span class="small">Adds it to the generated Caddyfile behind the gateway.</span></td></tr>
           <tr><td><label for="af-prot">Gateway check</label></td><td><select id="af-prot"><option value="full">Every request</option><option value="off">Off</option></select></td></tr>` : ''}
           <tr><td>Visible to</td><td><label><input type="radio" name="who" value="all" checked> All users</label> &nbsp; <label><input type="radio" name="who" value="adm"> Administrators only</label></td></tr>
+          <tr><td>Launcher</td><td><label><input type="checkbox" id="af-tile" checked> Show a tile on the launcher</label> <span class="small">Leave it off for something that only uses the portal to sign people in.</span></td></tr>
+          ${owner ? `<tr><td>Single sign-on</td><td><label><input type="checkbox" id="af-sso"> People sign in to it with their ${esc(site.name)} account (OpenID Connect)</label></td></tr>
+          <tr class="af-sso" hidden><td><label for="af-kind">Kind of app</label></td><td>${kindSelect('af-kind', false)}</td></tr>
+          <tr class="af-sso" hidden><td><label for="af-uris">Redirect URIs</label></td><td><textarea id="af-uris" rows="3" cols="64" placeholder="https://wiki.${dom}/oauth/callback"></textarea>${URI_HELP}</td></tr>` : ''}
           <tr><td></td><td><button type="submit">Add application</button> <span class="err" id="aerr" style="display:inline;margin-left:8px"></span></td></tr>
         </table></form>
       </fieldset>`;
   }
+  const URI_HELP = '<br><span class="small">One per line. It’s the address the app sends people back to after they sign in; the app’s sign-in settings or its docs show it (it often ends in <code>/callback</code>). It has to start with <code>https://</code> (<code>http://localhost</code> is fine while testing).</span>';
+  const kindSelect = (id, pub) => `<select id="${id}"><option value="server"${pub ? '' : ' selected'}>Website or server app (keeps a secret)</option><option value="public"${pub ? ' selected' : ''}>Phone, desktop or in-browser app (no secret)</option></select>`;
+  function ssoPanel(a, issuer, discovery) {
+    const s = a.sso;
+    const copy = (val) => `<code>${esc(val)}</code> <button type="button" data-act="copycode" data-code="${esc(val)}">Copy</button>`;
+    return `<fieldset id="ssop"><legend>Single sign-on: ${v(a.name)}</legend>
+      ${s ? `<p>${v(a.name)} signs people in with their ${esc(site.name)} account. Copy these into its OpenID Connect (or “OAuth”, “SSO”) settings.</p>
+      <table class="form">
+        <tr><td>Discovery URL</td><td>${copy(discovery)}<br><span class="small">Apps that ask for an “issuer”, “provider URL” or “discovery URL” only need this or the issuer.</span></td></tr>
+        <tr><td>Issuer</td><td>${copy(issuer)}</td></tr>
+        <tr><td>Client ID</td><td>${copy(s.clientId)}</td></tr>
+        <tr><td>Client secret</td><td>${s.publicClient ? '<span class="st-mute">None. This kind of app proves itself with PKCE instead.</span>' : `${copy(s.clientSecret)} <button type="button" data-act="ssosecret" data-id="${esc(a.id)}">New secret…</button>`}</td></tr>
+        <tr><td>Scopes</td><td><code>openid profile email groups</code><br><span class="small">Add <code>offline_access</code> if the app should stay signed in for up to 14 days on its own.</span></td></tr>
+        <tr><td>Who can sign in</td><td>${a.adminOnly ? 'Administrators only' : 'Everyone with an account'} <span class="small">(the same as “Visible to”; anyone else is turned away)</span></td></tr>
+      </table>` : `<p>Turn this on if ${v(a.name)} can sign people in with OpenID Connect: look for “OpenID Connect”, “OIDC”, “OAuth” or “SSO” in its settings. It gets a client ID and secret to paste in there.</p>`}
+      <form id="ssof" novalidate><table class="form">
+        <tr><td><label for="sso-kind">Kind of app</label></td><td>${kindSelect('sso-kind', s?.publicClient)}</td></tr>
+        <tr><td><label for="sso-uris">Redirect URIs</label></td><td><textarea id="sso-uris" rows="3" cols="64">${esc((s?.redirectUris || []).join('\n'))}</textarea>${URI_HELP}</td></tr>
+        <tr><td></td><td><button type="submit">${s ? 'Save' : 'Turn on single sign-on'}</button> <button type="button" data-act="ssoclose">Close</button>${s ? ` &nbsp;<button type="button" class="danger" data-act="ssooff" data-id="${esc(a.id)}">Turn off…</button>` : ''} <span class="err" id="ssoerr" style="display:inline;margin-left:8px"></span></td></tr>
+      </table></form>
+      <p class="small">How to connect apps, and how to add “Sign in with ${esc(site.name)}” to your own: <b>docs/connect-apps.md</b> in the portal’s source.</p>
+    </fieldset>`;
+  }
   function bindAddApp() {
     const af = $('#af'); if (!af) return;
+    const ssoBox = $('#af-sso');
+    if (ssoBox) ssoBox.onchange = () => $$('.af-sso', af).forEach((tr) => { tr.hidden = !ssoBox.checked; });
     bindSubmit(af, async () => {
       const b = $('button[type=submit]', af); b.disabled = true; b.textContent = 'Adding…';
       try {
-        await api('POST', '/api/admin/apps', { name: $('#af-name').value, description: $('#af-desc').value, url: $('#af-url').value, upstream: $('#af-up')?.value || '', protect: $('#af-prot')?.value || 'full', adminOnly: $('input[name=who]:checked', af).value === 'adm' });
-        render();
+        const sso = ssoBox?.checked ? { publicClient: $('#af-kind').value === 'public', redirectUris: $('#af-uris').value } : undefined;
+        const r = await api('POST', '/api/admin/apps', { name: $('#af-name').value, description: $('#af-desc').value, url: $('#af-url').value, upstream: $('#af-up')?.value || '', protect: $('#af-prot')?.value || 'full', adminOnly: $('input[name=who]:checked', af).value === 'adm', onLauncher: $('#af-tile').checked, sso });
+        if (sso) SSO_OPEN = r.app.id;
+        await render();
+        if (sso) $('#ssop')?.scrollIntoView({ block: 'start' });
       } catch (e) { $('#aerr').textContent = e.message; b.disabled = false; b.textContent = 'Add application'; }
+    });
+    const sf = $('#ssof');
+    if (sf) bindSubmit(sf, async () => {
+      const b = $('button[type=submit]', sf); const label = b.textContent; b.disabled = true; b.textContent = 'Saving…';
+      try {
+        await api('PUT', `/api/admin/apps/${encodeURIComponent(SSO_OPEN)}/sso`, { publicClient: $('#sso-kind').value === 'public', redirectUris: $('#sso-uris').value });
+        await render();
+        $('#ssop')?.scrollIntoView({ block: 'start' });
+      } catch (e) {
+        if (e.code === 'elevation_required') return gate('Elevated access expired. Enter a new code to continue.');
+        $('#ssoerr').textContent = e.message; b.disabled = false; b.textContent = label;
+      }
     });
   }
 
@@ -377,7 +547,11 @@ export async function viewAdmin(_q, mode = 'portal') {
     bindSubmit($('#mailf'), () => run('#e-msg', 'Saving…', () => api('PUT', '/api/admin/settings/mail', mailBody())));
     $('#e-test').onclick = () => run('#e-msg', 'Sending…', () => api('POST', '/api/admin/settings/test-mail', mailBody()));
     fetch('/api/admin/caddyfile', { credentials: 'same-origin' }).then((r) => r.text()).then((t) => { $('#caddy').textContent = t; });
-    $('#c-copy').onclick = async (e) => { const ok = await copyText($('#caddy').textContent); e.target.textContent = ok ? 'Copied' : 'Copy failed'; };
+    $('#c-copy').onclick = async (e) => {
+      const ok = await copyText($('#caddy').textContent);
+      e.target.textContent = ok ? 'Copied' : 'Copy failed';
+      if (ok) api('POST', '/api/admin/caddyfile/applied', {}).catch(() => {});   // clears the Pending actions reminder
+    };
   }
 
   // ---------- News Sender ----------
@@ -441,6 +615,26 @@ export async function viewAdmin(_q, mode = 'portal') {
       switch (name) {
         case 'logout': await api('POST', '/api/auth/logout', {}).catch(() => {}); return go('/?bye=1');
         case 'refresh': break;
+        case 'actpost':
+          if (d.confirm && !(await ask({ title: 'Are you sure?', msg: d.confirm, ok: 'Yes' }))) return;
+          busyEl(); await api('POST', d.url, {}); break;
+        case 'actscroll': $(`#${d.to}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return;
+        case 'actdismiss': busyEl(); await api('POST', `/api/admin/actions/${encodeURIComponent(d.id)}/dismiss`, {}); break;
+        case 'actrestore': await api('POST', '/api/admin/actions/restore', {}); break;
+        case 'vidpick': { const f = $('#vidfile'); f.dataset.step = d.id; f.click(); return; }
+        case 'vidcancel': { const up = UPLOADS[d.id]; delete UPLOADS[d.id]; up?.xhr.abort(); break; }
+        case 'viddel':
+          if (!(await ask({ title: 'Remove video', msg: 'Remove this step’s video? The tour shows the step without one until you upload another.', ok: 'Remove', danger: true }))) return;
+          busyEl(); await api('DELETE', `/api/admin/tour/videos/${encodeURIComponent(d.id)}`); break;
+        case 'upcheck': busyEl(); await api('POST', '/api/admin/update/check', {}); break;
+        case 'upgo': {
+          if (!(await ask({ title: 'Update the portal', msg: 'Download the newest version and restart the portal with it? It takes a minute or two. People stay signed in; pages that are open reconnect by themselves.', ok: 'Update now' }))) return;
+          busyEl();
+          const r = await api('POST', '/api/admin/update', {});
+          UPDATING = { from: r.current.revision, note: 'Asked the updater to download the new version…' };
+          render();
+          return waitForUpdate(r.current.revision);
+        }
         case 'viewmail': { const m = (newsPage.outbox || []).find((x) => x.id === d.id); if (m) openMail(m); return; }
         case 'unlock': case 'confirm': case 'forget-devices': busyEl(); await api('POST', `/api/admin/users/${d.id}/${name}`, {}); break;
         case 'messages-on': case 'messages-off':
@@ -528,8 +722,23 @@ export async function viewAdmin(_q, mode = 'portal') {
         case 'restoreapp':
           busyEl(); await api('POST', `/api/admin/apps/builtin/${encodeURIComponent(d.id)}`); break;
         case 'delapp':
-          if (!(await ask({ title: 'Remove application', msg: d.id === 'messages' ? 'Remove Messages from every user’s launcher? This turns messaging off for everyone until you put it back. Conversations are kept.' : 'Remove this app from every user’s launcher? Its single sign-on client stops working.', ok: 'Remove', danger: true }))) return;
-          busyEl(); await api('DELETE', `/api/admin/apps/${encodeURIComponent(d.id)}`); break;
+          if (!(await ask({ title: 'Remove application', msg: d.id === 'messages' ? 'Remove Messages from every user’s launcher? This turns messaging off for everyone until you put it back. Conversations are kept.' : d.sso === 'true' ? 'Remove this app? Its tile goes, and it can no longer sign anyone in with the portal.' : 'Remove this app from every user’s launcher?', ok: 'Remove', danger: true }))) return;
+          busyEl(); await api('DELETE', `/api/admin/apps/${encodeURIComponent(d.id)}`); if (SSO_OPEN === d.id) SSO_OPEN = null; break;
+        case 'visible': {
+          const cur = `${d.adm === 'true' ? 'adm' : 'all'}-${d.tile === 'true' ? 'tile' : 'none'}`;
+          const r = await ask({ title: 'Who can use it', msgHTML: 'Who can open this app, sign in to it with the portal and get through its gateway check, and whether it has a tile on their launcher.', input: cur,
+            options: [{ value: 'all-tile', label: 'All users, with a launcher tile' }, { value: 'all-none', label: 'All users, no tile' }, { value: 'adm-tile', label: 'Administrators only, with a tile' }, { value: 'adm-none', label: 'Administrators only, no tile' }], ok: 'Save' });
+          if (r == null || r === cur) return;
+          busyEl(); await api('PATCH', `/api/admin/apps/${encodeURIComponent(d.id)}`, { adminOnly: r.startsWith('adm'), onLauncher: r.endsWith('tile') }); break;
+        }
+        case 'ssoopen': SSO_OPEN = d.id; await render(); $('#ssop')?.scrollIntoView({ block: 'start' }); return;
+        case 'ssoclose': SSO_OPEN = null; break;
+        case 'ssosecret':
+          if (!(await ask({ title: 'New client secret', msg: 'Make a new secret for this app? The old one stops working at once, so paste the new one into the app’s settings straight away.', ok: 'Make a new secret', danger: true }))) return;
+          busyEl(); await api('POST', `/api/admin/apps/${encodeURIComponent(d.id)}/sso/secret`, {}); break;
+        case 'ssooff':
+          if (!(await ask({ title: 'Turn off single sign-on', msg: 'Turn off single sign-on for this app? Its client ID and secret stop working at once. People who are signed in to it stay signed in until the app’s own session ends. Turning it on again makes a new client ID.', ok: 'Turn off', danger: true }))) return;
+          busyEl(); await api('DELETE', `/api/admin/apps/${encodeURIComponent(d.id)}/sso`); break;
         case 'kill': {
           const own = d.self === 'true';
           if (!(await ask({ title: 'End session', msg: own ? 'This is your current session. You’ll be signed out. Continue?' : 'End this session? The person is signed out immediately.', ok: 'End session', danger: true }))) return;
